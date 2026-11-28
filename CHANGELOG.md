@@ -1,5 +1,14 @@
 # Changelog
 
+Mudanças entregues a partir da primeira versão pública. Propostas e prioridades futuras estão no [roadmap](docs/ROADMAP.md).
+
+## 1.0.1 — 2026-11-28
+
+- Evita gravações repetidas de dados e preferências.
+- Corrige a retomada das animações e a sincronização após falhas de conexão.
+- Reduz processamento da interface e de cenas fora da tela, com métricas locais de diagnóstico.
+- Ajusta o alinhamento dos botões de acesso pelo celular.
+
 ## 1.0.0 — 2026-11-17
 
 Primeira versão pública do Routine.

@@ -6,7 +6,7 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("Routine")]
 [assembly: AssemblyProduct("Routine")]
 [assembly: AssemblyDescription("Routine application entry point")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
 
 internal static class LauncherBootstrap {
     [STAThread]
