@@ -458,13 +458,16 @@ function openCalendar(field, trigger) {
     panel.querySelector(".calendar-days button")
   )?.focus();
 }
-function refineControls() {
-  document
-    .querySelectorAll("#app select, #modal select")
-    .forEach(enhanceSelect);
-  document
-    .querySelectorAll("#app input[type=date], #modal input[type=date]")
-    .forEach(enhanceDate);
+function elementsWithin(root, selector) {
+  const children = [...root.querySelectorAll(selector)];
+  return root.matches?.(selector) ? [root, ...children] : children;
+}
+function refineControls(root = document) {
+  elementsWithin(root, "#app select, #modal select").forEach(enhanceSelect);
+  elementsWithin(
+    root,
+    "#app input[type=date], #modal input[type=date]",
+  ).forEach(enhanceDate);
   const symbols = {
     "↗": "arrow",
     "→": "arrow",
@@ -475,26 +478,24 @@ function refineControls() {
     "✓": "check",
     "♪": "music",
   };
-  document
-    .querySelectorAll(
-      "button, .hero-link, .daily-lanes i, .circuit-route i, .lane-icon, .plan-block span[aria-hidden], .settings-nav button > span",
-    )
-    .forEach((el) => {
-      for (const node of Array.from(el.childNodes)) {
-        if (node.nodeType !== 3 || !/[↗→←▾›▷✓♪]/.test(node.textContent))
-          continue;
-        const fragment = document.createDocumentFragment();
-        for (const part of node.textContent.split(/([↗→←▾›▷✓♪])/)) {
-          if (symbols[part]) {
-            const span = document.createElement("span");
-            span.className = "inline-icon";
-            span.innerHTML = uiIcon(symbols[part]);
-            fragment.append(span);
-          } else fragment.append(document.createTextNode(part));
-        }
-        node.replaceWith(fragment);
+  elementsWithin(
+    root,
+    "button, .hero-link, .daily-lanes i, .circuit-route i, .lane-icon, .plan-block span[aria-hidden], .settings-nav button > span",
+  ).forEach((el) => {
+    for (const node of Array.from(el.childNodes)) {
+      if (node.nodeType !== 3 || !/[↗→←▾›▷✓♪]/.test(node.textContent)) continue;
+      const fragment = document.createDocumentFragment();
+      for (const part of node.textContent.split(/([↗→←▾›▷✓♪])/)) {
+        if (symbols[part]) {
+          const span = document.createElement("span");
+          span.className = "inline-icon";
+          span.innerHTML = uiIcon(symbols[part]);
+          fragment.append(span);
+        } else fragment.append(document.createTextNode(part));
       }
-    });
+      node.replaceWith(fragment);
+    }
+  });
 }
 document.addEventListener("pointerdown", (event) => {
   if (

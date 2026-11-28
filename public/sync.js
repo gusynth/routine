@@ -197,7 +197,7 @@ async function saveState(next) {
   updateSyncStatus();
   const base = clone(state);
   try {
-    let response;
+    let response, data;
     try {
       response = await fetch("/api/state", {
         method: "POST",
@@ -205,6 +205,10 @@ async function saveState(next) {
         body: JSON.stringify({ state: next, revision }),
         signal: AbortSignal.timeout(10000),
       });
+      // Fetch can resolve after headers and still lose the response body when
+      // mobile connectivity drops. Until the body is decoded, the save has not
+      // been acknowledged and must keep the same replay/recovery guarantee.
+      data = await response.json();
     } catch {
       const pending = {
         base,
@@ -219,7 +223,6 @@ async function saveState(next) {
       toast("Salvo neste aparelho. Será enviado ao PC ao reconectar.");
       return true;
     }
-    const data = await response.json();
     connected = true;
     if (!response.ok) {
       if (response.status === 409) {
@@ -283,6 +286,12 @@ async function retryPending() {
           conflicts: [],
           error: data.error || "Não foi possível sincronizar.",
         };
+        if (
+          response.status === 408 ||
+          response.status === 429 ||
+          response.status >= 500
+        )
+          retryLater();
         return;
       }
       state = data.state;
@@ -336,8 +345,14 @@ function showPendingConflict() {
     return;
   }
   openModal(
-    `<h2>Revisar sincronização</h2><p class="footnote">Seu preenchimento continua salvo neste aparelho. Confira as diferenças antes de escolher. Os demais registros serão preservados.</p>${syncConflict.error ? `<p class="estimate-note">${esc(syncConflict.error)}</p>` : syncConflict.conflicts.map((c) => `<details class="sequence-panel"><summary>${esc(c.label)}</summary><label>Neste aparelho</label><pre class="backup-preview">${esc(describeConflictValue(c, c.after))}</pre><label>Versão do PC</label><pre class="backup-preview">${esc(describeConflictValue(c, c.id === undefined ? syncConflict.state[c.key] : c.key === "diary" ? syncConflict.state[c.key][c.id] : syncConflict.state[c.key].find((v) => v.id === c.id)))}</pre></details>`).join("")}<div class="timeractions"><button class="btn" onclick="closeModal()">Decidir depois</button>${syncConflict.conflicts.length ? '<button class="btn" onclick="resolvePending(\'remote\')">Manter versão do PC nos conflitos</button><button class="btn primary" onclick="resolvePending(\'local\')">Manter minha versão nos conflitos</button>' : ""}</div>`,
+    `<h2>Revisar sincronização</h2><p class="footnote">Seu preenchimento continua salvo neste aparelho. Confira as diferenças antes de escolher. Os demais registros serão preservados.</p>${syncConflict.error ? `<p class="estimate-note">${esc(syncConflict.error)}</p>` : syncConflict.conflicts.map((c) => `<details class="sequence-panel"><summary>${esc(c.label)}</summary><label>Neste aparelho</label><pre class="backup-preview">${esc(describeConflictValue(c, c.after))}</pre><label>Versão do PC</label><pre class="backup-preview">${esc(describeConflictValue(c, c.id === undefined ? syncConflict.state[c.key] : c.key === "diary" ? syncConflict.state[c.key][c.id] : syncConflict.state[c.key].find((v) => v.id === c.id)))}</pre></details>`).join("")}<div class="timeractions"><button class="btn" onclick="closeModal()">Decidir depois</button>${syncConflict.conflicts.length ? '<button class="btn" onclick="resolvePending(\'remote\')">Manter versão do PC nos conflitos</button><button class="btn primary" onclick="resolvePending(\'local\')">Manter minha versão nos conflitos</button>' : syncConflict.error ? '<button class="btn primary" id="retryPendingButton">Tentar sincronizar novamente</button>' : ""}</div>`,
   );
+  const retry = $("#retryPendingButton");
+  if (retry)
+    retry.onclick = () => {
+      closeModal();
+      retryPending();
+    };
 }
 async function resolvePending(choice) {
   if (busy || !outbox || !syncConflict || !["local", "remote"].includes(choice))

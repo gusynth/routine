@@ -3743,6 +3743,31 @@ details[data-motion-expanded="false"] > summary::after {
 .phone-online {
   color: #b3deca;
 }
+.phone-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--action-gap);
+}
+.phone-actions > .btn {
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  white-space: normal;
+}
+.phone-actions > #phoneCopy {
+  grid-column: 1 / -1;
+}
+.phone-actions > #phoneRefresh:last-child {
+  grid-column: 1 / -1;
+}
+.phone-actions + .footnote {
+  margin-top: 16px;
+}
+@media (max-width: 480px) {
+  .phone-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .phone-qr {
   margin: 24px auto;
   text-align: center;

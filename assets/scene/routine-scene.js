@@ -9,6 +9,7 @@ import {
   sceneSourceSize,
   settledResize,
   sceneQuality,
+  scenePageLifecycle,
 } from "./scene-dynamics.mjs";
 
 // Public reference inspected 2026-11-15:
@@ -488,7 +489,7 @@ function resize(schedule = true, force = false) {
     height = stage.clientHeight;
   if (!width || !height) return;
   if (!force && width === renderWidth && height === renderHeight) return;
-  if (hasDrawn && (!visible || document.hidden)) return;
+  if (hasDrawn && (!visible || !hostActive || document.hidden)) return;
   const wasRendered = hasDrawn;
   renderWidth = width;
   renderHeight = height;
@@ -556,15 +557,20 @@ play.onclick = () => {
   wake();
   publishState();
 };
-const resizeQueue = settledResize(() => {
-  if (disposed) return;
-  try {
-    resize();
-  } catch {
-    disposed = true;
-    window.RoutineSceneGuard?.fail("R-GFX-003");
-  }
-});
+const resizeQueue = settledResize(
+  () => {
+    if (disposed) return;
+    try {
+      resize();
+    } catch {
+      disposed = true;
+      window.RoutineSceneGuard?.fail("R-GFX-003");
+    }
+  },
+  140,
+  globalThis,
+  () => !disposed && (!hasDrawn || (visible && hostActive && !document.hidden)),
+);
 const resizeObserver = new ResizeObserver(() => resizeQueue.schedule());
 resizeObserver.observe(stage);
 // Embedded scenes follow the page's viewport policy. A second cross-frame
@@ -632,8 +638,12 @@ function onHostVisibility(event) {
   hostAcknowledged = true;
   root.classList.toggle("rr-compact", event.data.compact === true);
   hostActive = event.data.active === true;
-  if (hostActive || !hasDrawn) wake();
-  else {
+  if (hostActive || !hasDrawn) {
+    // A hidden scene may have skipped an orientation/sidebar resize. Settle
+    // its current dimensions once active, without recreating the scene.
+    resizeQueue.schedule();
+    wake();
+  } else {
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
   }
@@ -669,19 +679,26 @@ const lifecycleTimer = setInterval(() => {
   }
   publishState();
 }, 1500);
-window.addEventListener("pageshow", requestHostState);
 window.addEventListener("focus", requestHostState);
 
-window.addEventListener(
-  "pagehide",
-  () => {
+scenePageLifecycle(window, {
+  suspend() {
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0;
+    last = 0;
+    resizeQueue.cancel();
+    publishState();
+  },
+  resume() {
+    onVisibility();
+  },
+  dispose() {
     disposed = true;
     if (raf) cancelAnimationFrame(raf);
     resizeObserver.disconnect();
     resizeQueue.cancel();
     visibilityObserver?.disconnect();
     clearInterval(lifecycleTimer);
-    window.removeEventListener("pageshow", requestHostState);
     window.removeEventListener("focus", requestHostState);
     stage.removeEventListener("pointermove", onPointer);
     stage.removeEventListener("pointerdown", onPointer);
@@ -698,5 +715,4 @@ window.addEventListener(
     renderer.dispose();
     renderer.forceContextLoss();
   },
-  { once: true },
-);
+});

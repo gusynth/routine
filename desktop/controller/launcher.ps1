@@ -140,10 +140,18 @@ function Hide-RoutineLauncher {
     $window.Hide()
 }
 $window.Add_StateChanged({ if ($window.WindowState -eq 'Minimized') { Hide-RoutineLauncher } })
+function Save-RoutineLaunchPreference {
+    $file = Join-Path $runtime 'launcher-preferences.json'
+    try {
+        $saved = Get-Content -LiteralPath $file -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        if ($saved.mode -eq $script:launchMode) { return }
+    } catch { } # Missing or invalid preferences are replaced on the next successful launch.
+    New-Item -ItemType Directory -Force -Path $runtime | Out-Null
+    @{mode=$script:launchMode} | ConvertTo-Json | Set-Content -LiteralPath $file -Encoding UTF8
+}
 function Complete-RoutineLaunch {
     try {
-        New-Item -ItemType Directory -Force -Path $runtime | Out-Null
-        @{mode=$script:launchMode} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $runtime 'launcher-preferences.json') -Encoding UTF8
+        Save-RoutineLaunchPreference
         if ($script:launchWatch) { $script:launchWatch.Stop(); $detail.Text += (' Pronto em ' + [Math]::Round($script:launchWatch.Elapsed.TotalSeconds,1) + 's.') }
     } catch { }
     if ($Direct) { Hide-RoutineLauncher } else { $window.WindowState = 'Minimized' }

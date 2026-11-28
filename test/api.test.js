@@ -85,6 +85,49 @@ test("API persists, rejects stale writes, streams updates and survives restart",
       /data: 1/,
     );
     assert.equal((await post(0, state)).status, 409);
+    // Repeated saves (including reordered object keys) and polling must not
+    // touch disk. The first save has completed and remains durable already.
+    const originalWrite = fs.writeFile,
+      originalRename = fs.rename,
+      originalMkdir = fs.mkdir;
+    const diskOperations = [];
+    fs.writeFile = async (...args) => {
+      diskOperations.push("write");
+      return originalWrite(...args);
+    };
+    fs.rename = async (...args) => {
+      diskOperations.push("rename");
+      return originalRename(...args);
+    };
+    fs.mkdir = async (...args) => {
+      diskOperations.push("mkdir");
+      return originalMkdir(...args);
+    };
+    try {
+      const reordered = Object.fromEntries(Object.entries(state).reverse());
+      reordered.profile = Object.fromEntries(
+        Object.entries(state.profile).reverse(),
+      );
+      for (let i = 0; i < 5; i++) {
+        const duplicate = await post(1, reordered);
+        assert.equal(duplicate.status, 200);
+        assert.equal((await duplicate.json()).revision, 1);
+        await request("/api/state");
+        await request("/api/health");
+        await request("/api/mobile");
+        await request("/api/presence", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: "test-device", pending: false }),
+        });
+      }
+      assert.deepEqual(diskOperations, []);
+      assert.equal((await post(0, reordered)).status, 409);
+    } finally {
+      fs.writeFile = originalWrite;
+      fs.rename = originalRename;
+      fs.mkdir = originalMkdir;
+    }
     assert.equal((await post(1, {})).status, 400);
     const invalid = structuredClone(state);
     invalid.cycles[0].goal = 0;
@@ -104,7 +147,9 @@ test("API persists, rejects stale writes, streams updates and survives restart",
       (await request("/api/shutdown", { method: "POST" })).status,
       403,
     );
-    const writes = await Promise.all([post(1, state), post(1, state)]);
+    const changed = structuredClone(state);
+    changed.profile.notes = "A real change must still persist immediately";
+    const writes = await Promise.all([post(1, changed), post(1, changed)]);
     assert.deepEqual(writes.map((r) => r.status).sort(), [200, 409]);
     assert.equal(
       JSON.parse(await fs.readFile(process.env.ROUTINE_DB)).revision,

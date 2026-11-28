@@ -30,6 +30,120 @@ test("sidebar resize bursts preserve the live frame and only allocate at the set
   assert.equal(timers.size, 0);
 });
 
+test("offscreen scene resize work is deferred until activation and rechecks visibility before allocating", async () => {
+  const { settledResize } = await dynamics;
+  function clock() {
+    let id = 0;
+    const timers = new Map();
+    return {
+      setTimeout(fn) {
+        timers.set(++id, fn);
+        return id;
+      },
+      clearTimeout(key) {
+        timers.delete(key);
+      },
+      flush() {
+        const callbacks = [...timers.values()];
+        timers.clear();
+        callbacks.forEach((fn) => fn());
+      },
+    };
+  }
+  const oldClock = clock(),
+    nextClock = clock();
+  let active = false,
+    width = 320,
+    baselineAllocations = 0;
+  const allocations = [];
+  const baseline = settledResize(() => baselineAllocations++, 140, oldClock);
+  const next = settledResize(
+    () => allocations.push(width),
+    140,
+    nextClock,
+    () => active,
+  );
+  // Mobile browser controls/orientation can change the offscreen iframe size
+  // repeatedly. Previously each settled change still rebuilt its GPU buffers.
+  for (let i = 0; i < 24; i++) {
+    width += 2;
+    baseline.schedule();
+    next.schedule();
+    oldClock.flush();
+    nextClock.flush();
+  }
+  assert.equal(baselineAllocations, 24);
+  assert.deepEqual(allocations, []);
+  active = true;
+  next.schedule();
+  nextClock.flush();
+  assert.deepEqual(
+    allocations,
+    [368],
+    "activation uses the latest dimensions once",
+  );
+  next.schedule();
+  active = false;
+  nextClock.flush();
+  assert.equal(
+    allocations.length,
+    1,
+    "leaving the viewport during debounce does not allocate",
+  );
+});
+
+test("back-forward cache suspends and resumes the same scene repeatedly, disposing only on final unload", async () => {
+  const { scenePageLifecycle } = await dynamics;
+  const target = new EventTarget();
+  const events = [];
+  let disposed = false;
+  scenePageLifecycle(target, {
+    suspend() {
+      events.push("suspend");
+    },
+    resume() {
+      assert.equal(
+        disposed,
+        false,
+        "restored GL resources must still be valid",
+      );
+      events.push("resume");
+    },
+    dispose() {
+      disposed = true;
+      events.push("dispose");
+    },
+  });
+  const dispatch = (type, persisted) => {
+    const event = new Event(type);
+    Object.defineProperty(event, "persisted", { value: persisted });
+    target.dispatchEvent(event);
+  };
+  dispatch("pageshow", false);
+  for (let i = 0; i < 3; i++) {
+    dispatch("pagehide", true);
+    dispatch("pageshow", true);
+  }
+  assert.deepEqual(events, [
+    "suspend",
+    "resume",
+    "suspend",
+    "resume",
+    "suspend",
+    "resume",
+  ]);
+  dispatch("pagehide", false);
+  assert.equal(disposed, true);
+  dispatch("pagehide", false);
+  dispatch("pageshow", true);
+  assert.equal(events.filter((value) => value === "dispose").length, 1);
+  assert.equal(
+    events.length,
+    7,
+    "unloaded scene removes its lifecycle listeners",
+  );
+});
+
 test("workout emitter caps stay outside the lower and upper crop throughout pointer movement", async () => {
   const { sceneSourceSize } = await dynamics;
   assert.deepEqual(sceneSourceSize(false), [7, 7, 7]);

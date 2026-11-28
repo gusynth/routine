@@ -1,6 +1,7 @@
 const express = require("express");
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { isDeepStrictEqual } = require("node:util");
 const { validateState } = require("./lib/state");
 const { mobileUrl, mobileQr } = require("./lib/mobile");
 const { createBackups, validateBackup, summary } = require("./lib/backups");
@@ -266,7 +267,9 @@ app.post("/api/state", (req, res) => {
   if (closing)
     return res
       .status(503)
-      .json({ error: "Routine está encerrando. Reabra pelo atalho do aplicativo." });
+      .json({
+        error: "Routine está encerrando. Reabra pelo atalho do aplicativo.",
+      });
   const task = async () => {
     if (!req.body || !Number.isInteger(req.body.revision))
       return res.status(400).json({ error: "Revisão inválida" });
@@ -280,6 +283,10 @@ app.post("/api/state", (req, res) => {
     const next = req.body.state;
     if (!validateState(next))
       return res.status(400).json({ error: "Estado inválido" });
+    // An acknowledged duplicate is already durable. Keep the revision and avoid
+    // rewriting the full database, touching backups or notifying other clients.
+    // Revision validation stays first so stale clients still see a conflict.
+    if (isDeepStrictEqual(next, state)) return res.json({ state, revision });
     const payload = await writeState(next);
     res.json(payload);
   };

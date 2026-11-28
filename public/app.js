@@ -110,7 +110,12 @@ const cache = {
   },
   set(key, value) {
     try {
-      localStorage.setItem("routine:" + key, JSON.stringify(value));
+      const name = "routine:" + key,
+        serialized = JSON.stringify(value);
+      // Recovery snapshots are often captured again on navigation/pagehide.
+      // Read the actual store so another tab's change is never hidden by a cache.
+      if (localStorage.getItem(name) !== serialized)
+        localStorage.setItem(name, serialized);
       return true;
     } catch {
       window.RoutineDiagnostics?.record("R-STORE-001", "storage");
@@ -248,24 +253,18 @@ const icons = {
   report:
     '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zm0 0v6h6M8 13h8m-8 4h5"/>',
 };
-function decorate() {
-  document.querySelectorAll("input,textarea,select").forEach((el) => {
+function decorate(root = document) {
+  elementsWithin(root, "input,textarea,select").forEach((el) => {
     const label = el.previousElementSibling;
     if (label?.tagName === "LABEL") {
       el.id ||= "field-" + id();
       label.htmlFor = el.id;
     }
   });
-  document
-    .querySelectorAll("input[type=number]")
-    .forEach(
-      (el) => (el.inputMode = el.step === "0.1" ? "decimal" : "numeric"),
-    );
-  document.querySelectorAll("#nav button").forEach((el) => {
-    if (el.classList.contains("active"))
-      el.setAttribute("aria-current", "page");
-  });
-  refineControls();
+  elementsWithin(root, "input[type=number]").forEach(
+    (el) => (el.inputMode = el.step === "0.1" ? "decimal" : "numeric"),
+  );
+  refineControls(root);
 }
 function observeControls() {
   for (const selector of ["#app", "#modal"])
@@ -274,25 +273,35 @@ function observeControls() {
 const observer = new MutationObserver((records) => {
   // Timer digits and status text do not require a complete controls scan.
   // Disconnect while decorating so generated icons cannot trigger another scan.
-  if (
-    !records.some((record) =>
-      [...record.addedNodes].some(
+  const roots = new Set();
+  for (const record of records) {
+    if (
+      ![...record.addedNodes].some(
         (node) =>
           node.nodeType === 1 ||
           (node.nodeType === 3 && /[↗→←▾›▷✓♪]/.test(node.textContent)),
-      ),
+      )
     )
-  )
-    return;
+      continue;
+    // A small popup or feedback update must not rescan a large report behind it.
+    // Include the source select when its option nodes are what changed.
+    const root = record.target.closest?.("select") || record.target;
+    if (!root.isConnected || [...roots].some((parent) => parent.contains(root)))
+      continue;
+    for (const child of roots) if (root.contains(child)) roots.delete(child);
+    roots.add(root);
+  }
+  if (!roots.size) return;
   observer.disconnect();
   try {
-    decorate();
+    roots.forEach(decorate);
   } finally {
     observeControls();
   }
 });
 observeControls();
 function render() {
+  const renderStarted = performance.now();
   if (page !== "mobile") mobileRequest?.abort();
   clearTimeout(homeDayTimer);
   disposeHomeScenes();
@@ -318,6 +327,9 @@ function render() {
         `<button title="${n}" aria-label="${n}" class="${page === p || (p === "more" && ["settings", "report", "mobile"].includes(page)) || (page === "session" && p === "workouts") ? "active" : ""}" onclick="${p === "more" ? "moreMenu()" : `nav('${p}')`}"><b aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">${icons[p]}</svg></b><span class="nav-label-full">${n}</span><span class="nav-label-short" aria-hidden="true">${{ dashboard: "Início", workouts: "Treinos", diary: "Diário", history: "Evolução", report: "Relatório", mobile: "Celular", settings: "Ajustes", more: "Mais" }[p]}</span></button>`,
     )
     .join("");
+  $("#nav")
+    .querySelectorAll("button.active")
+    .forEach((el) => el.setAttribute("aria-current", "page"));
   $("#dateLabel").textContent = new Date().toLocaleDateString("pt-BR", {
     day: "2-digit",
     month: "short",
@@ -332,6 +344,7 @@ function render() {
   if (page === "mobile") mobileAccess();
   if (page === "session") training();
   updateSyncStatus();
+  window.RoutineDiagnostics?.paint(page, performance.now() - renderStarted);
 }
 function streak() {
   const days = new Set(state.history.map((h) => h.date));
@@ -875,14 +888,23 @@ async function saveDiary(status, automatic = false) {
     checks,
     goalNames: Object.fromEntries(state.goals.map((g) => [g.id, g.name])),
     status,
-    updatedAt: new Date().toISOString(),
   };
+  const previous = state.diary[entryDate],
+    unchanged =
+      !!previous &&
+      same(entry.meals, previous.meals) &&
+      same(entry.checks, previous.checks) &&
+      same(entry.goalNames, previous.goalNames) &&
+      entry.status === previous.status;
+  // Repeated Save/Finish clicks still get feedback, but do not rewrite the
+  // entire database or generate a new update timestamp for identical content.
+  entry.updatedAt = unchanged ? previous.updatedAt : new Date().toISOString();
   const n = structuredClone(state);
   n.diary[entryDate] = entry;
   const controls = [...form.querySelectorAll("[data-status]")];
   if (!automatic) controls.forEach((el) => (el.disabled = true));
   $("#diarySaveStatus").textContent = "Salvando…";
-  const ok = await save(n);
+  const ok = unchanged || (await save(n));
   controls.forEach((el) => (el.disabled = false));
   if ($("#diaryForm") !== form) return;
   if (ok) {
@@ -1163,6 +1185,7 @@ async function refresh() {
       !cache.get("welcome-seen")
     )
       welcomeRoutine();
+    window.RoutineDiagnostics?.ready();
   } catch (e) {
     window.RoutineDiagnostics?.record("R-INIT-001", "startup");
     $("#app").innerHTML =

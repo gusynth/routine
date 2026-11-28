@@ -6,7 +6,7 @@ foreach($file in @('desktop/controller/launcher-brand.ps1','desktop/controller/l
  if($errors.Count){throw ($errors|Out-String)}
 }
 'PASS: launcher and helper PowerShell syntax.'
-foreach($testFile in @('launcher-layout.test.ps1','launcher-brand.test.ps1','launcher-recovery.test.ps1','native-lifecycle.test.ps1','mobile-launcher.test.ps1','launcher-modes.test.ps1','launcher-pending.test.ps1','launcher-tray.test.ps1')){
+foreach($testFile in @('launcher-layout.test.ps1','launcher-brand.test.ps1','launcher-recovery.test.ps1','native-lifecycle.test.ps1','mobile-launcher.test.ps1','launcher-modes.test.ps1','launcher-pending.test.ps1','launcher-tray.test.ps1','launcher-preferences.test.ps1')){
  & powershell.exe -NoProfile -STA -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot $testFile)
  if($LASTEXITCODE -ne 0){throw ('Failed: '+$testFile)}
 }

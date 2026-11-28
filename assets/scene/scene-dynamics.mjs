@@ -40,14 +40,21 @@ export function sceneSourceSize(isBanner) {
 
 // Reallocate framebuffers once after a layout transition, not on every
 // intermediate width. CSS keeps displaying/scaling the current live canvas.
-export function settledResize(callback, delay = 140, clock = globalThis) {
+export function settledResize(
+  callback,
+  delay = 140,
+  clock = globalThis,
+  eligible = () => true,
+) {
   let timer;
   return {
     schedule() {
       clock.clearTimeout(timer);
+      timer = undefined;
+      if (!eligible()) return;
       timer = clock.setTimeout(() => {
         timer = undefined;
-        callback();
+        if (eligible()) callback();
       }, delay);
     },
     cancel() {
@@ -55,6 +62,28 @@ export function settledResize(callback, delay = 140, clock = globalThis) {
       timer = undefined;
     },
   };
+}
+
+// A cached page is suspended, not unloaded. Destroying GL on persisted
+// pagehide leaves an unusable renderer when mobile Back restores the document.
+export function scenePageLifecycle(target, { suspend, resume, dispose }) {
+  function hide(event) {
+    if (event.persisted) suspend();
+    else {
+      detach();
+      dispose();
+    }
+  }
+  function show(event) {
+    if (event.persisted) resume();
+  }
+  function detach() {
+    target.removeEventListener("pagehide", hide);
+    target.removeEventListener("pageshow", show);
+  }
+  target.addEventListener("pagehide", hide);
+  target.addEventListener("pageshow", show);
+  return detach;
 }
 // Screen/input based, never iframe width: narrow desktop cards keep full quality.
 export function sceneQuality({ coarse, width, height, deviceDpr = 2 }) {

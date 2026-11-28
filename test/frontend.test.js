@@ -483,6 +483,51 @@ test("initial plan, diary partial save/reopen, copy unsaved text and completed-d
   assert.equal(d.errors.length, 0);
 });
 
+test("identical diary saves keep feedback without another revision or update timestamp", async (t) => {
+  const db = database(),
+    c = await client(db);
+  t.after(() => c.close());
+  c.w.nav("diary");
+  c.input("#meal0", "Refeição de teste");
+  await c.w.saveDiary("draft");
+  const firstRevision = db.revision,
+    firstTimestamp = db.state.diary[c.w.qa.today].updatedAt;
+  await c.w.saveDiary("draft");
+  assert.equal(db.revision, firstRevision);
+  assert.equal(db.state.diary[c.w.qa.today].updatedAt, firstTimestamp);
+  assert.match(c.$('[data-status="draft"]').textContent, /Rascunho salvo/);
+  await c.w.saveDiary("complete");
+  assert.equal(db.revision, firstRevision + 1);
+  await c.w.saveDiary("complete");
+  assert.equal(db.revision, firstRevision + 1);
+  c.input("#meal0", "Refeição alterada");
+  await c.w.saveDiary("complete");
+  assert.equal(db.revision, firstRevision + 2);
+});
+
+test("repeated recovery snapshots skip storage writes but notice another tab's replacement", async (t) => {
+  const c = await client(database());
+  t.after(() => c.close());
+  const proto = c.w.localStorage.constructor.prototype,
+    original = proto.setItem;
+  const writes = [];
+  proto.setItem = function (key, value) {
+    writes.push(key);
+    return original.call(this, key, value);
+  };
+  c.w.nav("diary");
+  c.input("#meal0", "Recuperação imediata");
+  const key = "routine:diary:" + c.w.qa.today;
+  assert.equal(writes.filter((k) => k === key).length, 1);
+  c.w.preserveWork();
+  c.w.preserveWork();
+  assert.equal(writes.filter((k) => k === key).length, 1);
+  original.call(c.w.localStorage, key, "null");
+  c.w.preserveWork();
+  assert.equal(writes.filter((k) => k === key).length, 2);
+  assert.match(c.w.localStorage.getItem(key), /Recuperação imediata/);
+});
+
 test("local diary recovery survives navigation, date changes, restart and custom goals", async (t) => {
   const db = database(),
     c = await client(db);
@@ -1297,6 +1342,80 @@ test("lost save responses never duplicate a completed workout after replay or re
   assert.equal(d.w.qa.session, null);
 });
 
+test("a truncated save response keeps a durable outbox and replays without duplicating a workout", async (t) => {
+  const db = database(),
+    c = await client(db);
+  t.after(() => c.close());
+  c.w.startTraining(c.w.qa.cycle.workouts[0].id);
+  while (c.w.qa.session.step < c.w.qa.session.steps.length) {
+    c.w.completeSet();
+    if (c.w.qa.timer) c.w.endTimer(false);
+  }
+  const sid = c.w.qa.session.id,
+    realFetch = c.w.fetch;
+  let truncate = true;
+  c.w.fetch = async (url, opts) => {
+    const response = await realFetch(url, opts);
+    if (truncate && url === "/api/state" && opts?.method === "POST") {
+      truncate = false;
+      return {
+        ...response,
+        json: async () => {
+          throw new TypeError("Body stream interrupted");
+        },
+      };
+    }
+    return response;
+  };
+  await c.w.finishTraining();
+  assert.equal(db.state.history.filter((h) => h.id === sid).length, 1);
+  assert.ok(
+    c.w.qa.outbox,
+    "an interrupted response body must retain the unacknowledged operation",
+  );
+  assert.equal(c.w.qa.session, null);
+  const d = await client(db, c.storage());
+  t.after(() => d.close());
+  await d.w.retryPending();
+  assert.equal(db.state.history.filter((h) => h.id === sid).length, 1);
+  assert.equal(d.w.qa.outbox, null);
+});
+
+test("a temporary server failure reschedules pending changes and offers an explicit retry", async (t) => {
+  const db = database(),
+    c = await client(db);
+  t.after(() => c.close());
+  db.offline = true;
+  c.w.nav("diary");
+  c.input("#meal0", "Rascunho preservado durante indisponibilidade");
+  await c.w.saveDiary("draft");
+  db.offline = false;
+  db.fail = true;
+  const originalTimeout = c.w.setTimeout;
+  let retry;
+  c.w.setTimeout = function (callback, delay, ...args) {
+    if (delay === 30000) retry = callback;
+    return originalTimeout.call(this, callback, delay, ...args);
+  };
+  await c.w.retryPending();
+  assert.ok(c.w.qa.outbox);
+  assert.equal(
+    typeof retry,
+    "function",
+    "temporary HTTP errors must schedule another attempt",
+  );
+  c.w.showPendingConflict();
+  assert.match(c.$("#modal").textContent, /Tentar sincronizar novamente/);
+  db.fail = false;
+  c.$("#retryPendingButton").click();
+  await settle();
+  assert.equal(c.w.qa.outbox, null);
+  assert.equal(
+    db.state.diary[c.w.qa.today].meals["Café da Manhã"],
+    "Rascunho preservado durante indisponibilidade",
+  );
+});
+
 test("local storage failure refuses an offline success and leaves the form available", async (t) => {
   const db = database(),
     c = await client(db);
@@ -1746,9 +1865,9 @@ test("control decoration skips timer text and does not observe its own generated
   await settle();
   let scans = 0;
   const original = c.w.refineControls;
-  c.w.refineControls = () => {
+  c.w.refineControls = (...args) => {
     scans++;
-    original();
+    original(...args);
   };
   c.$("#diarySaveStatus").textContent = "00:24";
   await settle();
@@ -1759,6 +1878,37 @@ test("control decoration skips timer text and does not observe its own generated
   await settle();
   assert.equal(scans, 1);
   assert.ok(field.nextElementSibling.matches(".select-trigger"));
+});
+
+test("inserting modal controls does not rescan a large background page", async (t) => {
+  const c = await client(database());
+  t.after(() => c.close());
+  const background = c.w.document.createElement("section");
+  background.innerHTML = "<button>Fixture →</button>".repeat(200);
+  c.$("#app").append(background);
+  await settle();
+  const original = c.w.document.querySelectorAll;
+  const globalScans = [];
+  c.w.document.querySelectorAll = function (selector) {
+    if (/input|textarea|select|button/.test(selector))
+      globalScans.push(selector);
+    return original.call(this, selector);
+  };
+  c.w.openModal(
+    '<h2>Fixture</h2><label>Treino</label><select><option>A</option><option>B</option></select><label>Data</label><input type="date" value="2026-11-28"><button id="fixtureNext">Continuar →</button>',
+  );
+  await settle();
+  t.diagnostic(
+    `global control scans for modal insertion: ${globalScans.length}`,
+  );
+  assert.ok(c.$("#modal .select-trigger"));
+  assert.ok(c.$("#modal .date-trigger"));
+  assert.ok(c.$("#fixtureNext .inline-icon"));
+  assert.equal(
+    globalScans.length,
+    0,
+    "only the inserted subtree should be decorated",
+  );
 });
 
 test("settings tabs keep their shell and controls while replacing only the panel body", async (t) => {
@@ -1810,6 +1960,7 @@ test("phone access shows local QR/link, handles no network and server failure wi
   await settle();
   assert.match(c.$("#phoneConnection").textContent, /Servidor ativo/);
   assert.equal(c.$("#phoneLink").value, networks[0].url);
+  assert.equal(c.$("#phoneCopy").hidden, false);
   assert.match(c.$("#phoneQr img").getAttribute("src"), /192.168.1.50/);
   c.$("#phoneNetwork").value = "1";
   c.$("#phoneNetwork").onchange();
@@ -1818,6 +1969,7 @@ test("phone access shows local QR/link, handles no network and server failure wi
   networks = [];
   await c.w.refreshMobileAccess();
   assert.equal(c.$("#phoneQr").hidden, true);
+  assert.equal(c.$("#phoneCopy").hidden, true);
   assert.match(c.$("#phoneNetworks").textContent, /Nenhuma rede/);
   c.w.fetch = async (url, opts) => {
     if (url === "/api/mobile") throw Error("offline");
