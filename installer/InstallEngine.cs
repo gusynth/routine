@@ -48,10 +48,10 @@ public static class InstallEngine {
     public static ProgramManifest ReadManifest(string root) {
         NoLinks(root);
         using var marker = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "routine.install.json")));
-        if (marker.RootElement.GetProperty("appId").GetString() != "Routine" || marker.RootElement.GetProperty("layoutVersion").GetInt32() != 1)
+        if (marker.RootElement.GetProperty("appId").GetString() != "Routine" || marker.RootElement.GetProperty("layoutVersion").GetInt32() is not (1 or 2))
             throw new SetupFailure("R-IN-004", "A pasta não é uma instalação reconhecida do Routine.");
         var manifest = JsonSerializer.Deserialize<ProgramManifest>(File.ReadAllText(Path.Combine(root, ManifestName)), Json)!;
-        if (manifest.LayoutVersion != 1 || manifest.Files.Count is < 3 or > 10000 || !Version.TryParse(manifest.Version, out _))
+        if (manifest.LayoutVersion is not (1 or 2) || manifest.Files.Count is < 3 or > 10000 || !Version.TryParse(manifest.Version, out _))
             throw new SetupFailure("R-IN-002", "O manifesto do programa é inválido.");
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (name, hash) in manifest.Files) {

@@ -39,7 +39,7 @@ public static class Entry {
                     var bitmap=new RenderTargetBitmap(1520,1104,192,192,PixelFormats.Pbgra32);bitmap.Render(view);
                     var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using var output=File.Create(image);encoder.Save(output);return 0;
                 }
-                app.Run(new WebSetupWindow(uninstall,Value("--uninstall-root")));
+                app.Run(new SetupWindow(uninstall,Value("--uninstall-root")));
             } finally {gate.ReleaseMutex();}
             return 0;
         } catch(Exception error) {

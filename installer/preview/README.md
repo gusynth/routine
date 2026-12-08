@@ -1,6 +1,8 @@
 # Prévia do novo instalador
 
-A primeira etapa da migração troca somente a apresentação WPF por HTML/CSS
+Estado revisado em 17/11/2026: a migração da interface de produção para HTML/WebView2 já foi concluída na v1.0. Este projeto permanece como demonstração segura e referência visual; não é o instalador distribuído. Veja [instalação](../../docs/INSTALLATION.md), [design](../../DESIGN.md) e [qualidade](../../docs/QUALITY.md).
+
+A migração trocou a apresentação WPF por HTML/CSS
 em WebView2. A janela WPF permanece como contêiner; todos os textos, ícones,
 arte e controles apresentados são desenhados pelo navegador.
 
@@ -20,7 +22,7 @@ bloqueados. O perfil descartável usa uma pasta temporária exclusiva.
 ## WebView2 ausente
 
 Esta prévia verifica o runtime antes de criar a janela. Se ausente, explica
-R-PREVIEW-001 e encerra, sem instalar componentes. O fluxo de produção terá uma
+R-PREVIEW-001 e encerra, sem instalar componentes. O fluxo de produção já possui uma
 etapa nativa mínima anterior à interface HTML: detectar o runtime, explicar e
 pedir confirmação para prepará-lo, baixar o bootstrapper oficial e validar sua
 assinatura Microsoft antes de executar. Erro de rede permite tentar novamente
@@ -31,12 +33,14 @@ A alternativa de embutir Fixed Version permanece possível, com aumento de
 tamanho e responsabilidade de atualização do runtime. A prévia não inclui esse
 runtime nem promete execução offline em Windows sem WebView2.
 
-## Próxima etapa, após aprovação visual
+## Produção e próximos testes
 
-Substituir a simulação por uma ponte restrita de comandos e estados para o
-mecanismo existente. Resultados e progresso virão de operações reais; retenção
-de dados, confirmação de exclusão, exportação, rollback e erros permanecem no
-componente nativo. Repetir testes em VM descartável, sem contornar App Control.
+A interface de produção em `../web/setup.html` já usa uma ponte restrita para o
+mecanismo existente. Resultados e progresso vêm de operações reais; retenção,
+confirmação de exclusão, exportação, rollback e erros permanecem no componente
+nativo. Esta prévia continua simulada. A matriz completa em VM descartável
+permanece pendente; não contornar App Control para executá-la.
 
 A prévia deve ser comparada em 100/125/150/200% de escala. Testes DOM não
-comprovam nitidez, fluidez ou DPI; a validação visual em execução está pendente.
+comprovam nitidez, fluidez ou DPI em todas as escalas. A aprovação visual e o
+relato de instalação bem-sucedida não substituem essa matriz completa.

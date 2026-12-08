@@ -14,6 +14,28 @@ public static class WindowsIntegration {
     public static string DataDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Routine");
     public static string DefaultDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Routine");
     public static string? InstalledDirectory { get { using var key=Registry.CurrentUser.OpenSubKey(RegistryPath); return key?.GetValue("InstallLocation") as string; } }
+    public static string? InstalledVersion {
+        get {
+            var dir = InstalledDirectory;
+            if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir)) {
+                try { return InstallEngine.ReadManifest(dir).Version; } catch { }
+            }
+            using var key = Registry.CurrentUser.OpenSubKey(RegistryPath);
+            var regVer = key?.GetValue("DisplayVersion") as string;
+            return !string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir) && !string.IsNullOrWhiteSpace(regVer) ? regVer : null;
+        }
+    }
+    public static bool HasDesktopShortcut(string root) {
+        if (!File.Exists(DesktopLink)) return false;
+        try {
+            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
+            try {
+                dynamic link = shell.CreateShortcut(DesktopLink);
+                try { return string.Equals((string)link.TargetPath, Path.Combine(root, "Routine.exe"), StringComparison.OrdinalIgnoreCase); }
+                finally { Marshal.FinalReleaseComObject(link); }
+            } finally { Marshal.FinalReleaseComObject(shell); }
+        } catch { return false; }
+    }
     public static string ProjectId(string root) => Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(InstallEngine.Full(root).ToLowerInvariant()))).ToLowerInvariant();
     public static bool Running(string root) {
         try { using var mutex = Mutex.OpenExisting("Local\\RoutineLauncher-" + ProjectId(root)); return true; }
@@ -22,56 +44,6 @@ public static class WindowsIntegration {
     public static void RequestClose(string root) {
         try { using var signal = EventWaitHandle.OpenExisting("Local\\RoutineStop-" + ProjectId(root)); signal.Set(); }
         catch (WaitHandleCannotBeOpenedException) { }
-    }
-    public static bool WebViewPresent() {
-        const string key = @"Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
-        foreach (var hive in new[] { RegistryHive.CurrentUser, RegistryHive.LocalMachine })
-            foreach (var view in new[] { RegistryView.Registry32, RegistryView.Registry64 }) {
-                using var baseKey = RegistryKey.OpenBaseKey(hive, view);
-                using var runtime = baseKey.OpenSubKey(key);
-                if (Version.TryParse(runtime?.GetValue("pv") as string, out var v) && v > new Version(0,0,0,0)) return true;
-            }
-        return false;
-    }
-    [DllImport("wintrust.dll", ExactSpelling = true, CharSet = CharSet.Unicode)] static extern int WinVerifyTrust(IntPtr hwnd, [MarshalAs(UnmanagedType.LPStruct)] Guid action, IntPtr data);
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct TrustFile { public uint Size; public IntPtr Path; public IntPtr File; public IntPtr Known; }
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct TrustData {
-        public uint Size; public IntPtr Policy, Sip; public uint Ui, Revocation, Choice; public IntPtr File; public uint State; public IntPtr StateData, Url; public uint Flags, Context;
-    }
-    public static void VerifyMicrosoft(string file) {
-        var path = Marshal.StringToCoTaskMemUni(file); var info = new TrustFile { Size = (uint)Marshal.SizeOf<TrustFile>(), Path = path };
-        var infoPtr = Marshal.AllocHGlobal(Marshal.SizeOf<TrustFile>()); Marshal.StructureToPtr(info, infoPtr, false);
-        var data = new TrustData { Size = (uint)Marshal.SizeOf<TrustData>(), Ui = 2, Choice = 1, File = infoPtr, Flags = 0x1000 };
-        var dataPtr = Marshal.AllocHGlobal(Marshal.SizeOf<TrustData>()); Marshal.StructureToPtr(data, dataPtr, false);
-        try {
-            var status = WinVerifyTrust(new IntPtr(-1), new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE"), dataPtr);
-#pragma warning disable SYSLIB0057 // Authenticode signer extraction; certificate validity is checked by WinVerifyTrust.
-            using var cert = new System.Security.Cryptography.X509Certificates.X509Certificate2(System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(file));
-#pragma warning restore SYSLIB0057
-            if (status != 0 || !cert.Subject.Split(',').Any(p => p.Trim() == "O=Microsoft Corporation")) throw new SetupFailure("R-IN-010", "A assinatura do componente Microsoft não pôde ser confirmada. Nada foi executado.");
-        } finally { Marshal.FreeCoTaskMem(path); Marshal.FreeHGlobal(infoPtr); Marshal.FreeHGlobal(dataPtr); }
-    }
-    public static async Task InstallWebView(IProgress<InstallProgress> progress, CancellationToken token) {
-        progress.Report(new("Baixando WebView2 da Microsoft…"));
-        var folder = Path.Combine(Path.GetTempPath(), "Routine-prerequisite-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(folder);
-        var file = Path.Combine(folder, "MicrosoftEdgeWebview2Setup.exe");
-        try {
-            using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
-            using var response = await client.GetAsync("https://go.microsoft.com/fwlink/p/?LinkId=2124703", HttpCompletionOption.ResponseHeadersRead, token);
-            response.EnsureSuccessStatusCode();
-            using (var src = await response.Content.ReadAsStreamAsync(token)) using (var dst = File.Create(file)) {
-                var buffer = new byte[65536]; int read; long total = 0;
-                while ((read = await src.ReadAsync(buffer, token)) > 0) { total += read; if (total > 20_000_000) throw new SetupFailure("R-IN-010", "O componente recebido excede o tamanho esperado."); await dst.WriteAsync(buffer.AsMemory(0,read), token); }
-            }
-            token.ThrowIfCancellationRequested(); VerifyMicrosoft(file);
-            progress.Report(new("Instalando WebView2… Aguarde a Microsoft concluir."));
-            using var process = Process.Start(new ProcessStartInfo(file, "/silent /install") { UseShellExecute = false, CreateNoWindow = true })!;
-            // Don't cancel a third-party installer mid-transaction. Routine cancellation resumes after it exits.
-            await process.WaitForExitAsync();
-            if (!WebViewPresent()) throw new SetupFailure("R-IN-011", "WebView2 ainda não está disponível. Verifique sua conexão e tente novamente.");
-            token.ThrowIfCancellationRequested();
-        } catch (HttpRequestException e) { throw new SetupFailure("R-IN-009", "Não foi possível baixar WebView2. Confira a internet e tente novamente.", e); }
-        finally { if (File.Exists(file)) File.Delete(file); Directory.Delete(folder); }
     }
     static string StartMenuLink => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Routine.lnk");
     static string DesktopLink => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Routine.lnk");
@@ -141,7 +113,9 @@ public static class WindowsIntegration {
     }
     public static void Register(string root, bool desktop) {
         var manifest = InstallEngine.ReadManifest(root);
-        Shortcut(StartMenuLink, root); if (desktop) Shortcut(DesktopLink, root);
+        Shortcut(StartMenuLink, root);
+        if (desktop) Shortcut(DesktopLink, root);
+        else RemoveShortcut(DesktopLink, root);
         using var key = Registry.CurrentUser.CreateSubKey(RegistryPath);
         key.SetValue("DisplayName", "Routine"); key.SetValue("DisplayVersion", manifest.Version); key.SetValue("Publisher", "Routine contributors");
         key.SetValue("InstallLocation", root); key.SetValue("DisplayIcon", Path.Combine(root,"assets","routine.ico"));

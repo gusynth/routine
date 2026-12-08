@@ -1,248 +1,1003 @@
 ﻿using System.Diagnostics;
 using System.IO;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Effects;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
 namespace RoutineSetup;
 
-public partial class SetupWindow : Window {
-    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window,int attribute,ref int value,int size);
-    readonly bool removing;
-    readonly string installationRoot;
-    readonly DispatcherTimer carousel=new(){Interval=TimeSpan.FromSeconds(3.4)};
-    string screen="welcome";
-    bool transitioning, busy, expanded, allowClose, closeAfterWork, programRemoved;
-    int benefit;
-    CancellationTokenSource? cancellation;
-    TaskCompletionSource<bool>? decision;
-    IInputElement? priorFocus;
-    static SolidColorBrush Ink(string hex)=>(SolidColorBrush)new BrushConverter().ConvertFromString(hex)!;
-    bool Motion=>SystemParameters.ClientAreaAnimation;
-    public Grid PreviewRoot=>DesignRoot;
+public partial class SetupWindow : Window
+{
+    private readonly bool _launchedAsUninstaller;
+    private bool _removing;
+    private readonly string _installationRoot;
+    private readonly string? _installedVersion;
+    private readonly string _releaseVersion;
+    private readonly string _installAction;
+    private readonly SetupPixelBackdrop _backdrop;
+    private string _screen = "welcome";
+    private int _transitionSeq;
+    private bool _busy, _allowClose, _closeAfterWork, _programRemoved;
+    private bool _createDesktopShortcut = true;
+    private bool _deleteRecords;
+    private string _browserPath = "";
+    private bool _folderModalOpen;
+    private CancellationTokenSource? _cancellation;
+    private TaskCompletionSource<bool>? _decision;
 
-    public SetupWindow(bool uninstall=false,string? root=null) {
-        InitializeComponent(); removing=uninstall;
-        installationRoot=root??WindowsIntegration.InstalledDirectory??WindowsIntegration.DefaultDirectory;
-        FontFamily=new FontFamily(new Uri("pack://application:,,,/"),"/Routine.Setup;component/Fonts/#Routine UI");
-        Heading.FontFamily=new FontFamily(new Uri("pack://application:,,,/"),"/Routine.Setup;component/Fonts/#Routine Display");
-        using(var stream=Application.GetResourceStream(new Uri("/Routine.Setup;component/Art/wordmark.xaml",UriKind.Relative))!.Stream) {
-            var mark=((DrawingImage)XamlReader.Load(stream)).Clone();
-            void White(Drawing drawing){if(drawing is GeometryDrawing shape)shape.Brush=Brushes.White;else if(drawing is DrawingGroup group)foreach(var child in group.Children)White(child);}
-            White(mark.Drawing);Wordmark.Source=mark;
-        }
-        Heading.FontWeight=FontWeight.FromOpenTypeWeight(550);
-        Icon=System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/Routine.Setup;component/Art/routine.ico"));
-        SourceInitialized+=(_,_)=>{int dark=1,round=2;var handle=new System.Windows.Interop.WindowInteropHelper(this).Handle;DwmSetWindowAttribute(handle,20,ref dark,4);DwmSetWindowAttribute(handle,33,ref round,4);};
-        Title=removing?"Routine · Desinstalar":"Routine · Instalação";
-        FolderPath.Text=installationRoot;
-        SetDesignHeight(removing?616:552,false);
-        PrimaryAction.Click+=async(_,_)=>await Primary();
-        OptionsAction.Click+=async(_,_)=>{
-            if(busy||transitioning)return;
-            if(screen=="welcome"&&!removing)ToggleOptions();
-            else if(screen=="welcome"&&removing)await ExportBackup();
-            else if(screen=="success") {
-                if(removing&&Directory.Exists(WindowsIntegration.DataDirectory))Process.Start(new ProcessStartInfo(WindowsIntegration.DataDirectory){UseShellExecute=true});
-                else {allowClose=true;Close();}
+    public FrameworkElement PreviewRoot => DesignRoot;
+
+    private static SolidColorBrush Ink(string hex) => (SolidColorBrush)new BrushConverter().ConvertFromString(hex)!;
+    private static Color ParseColor(string hex) => (Color)ColorConverter.ConvertFromString(hex)!;
+
+    public SetupWindow(bool uninstall = false, string? root = null)
+    {
+        InitializeComponent();
+        _launchedAsUninstaller = uninstall;
+        _removing = uninstall;
+        _releaseVersion = typeof(SetupWindow).Assembly.GetName().Version?.ToString(3) ?? "1.1.0";
+        _installedVersion = WindowsIntegration.InstalledVersion;
+        _installationRoot = root ?? WindowsIntegration.InstalledDirectory ?? WindowsIntegration.DefaultDirectory;
+        _installAction = InstallEngine.InstallAction(_installedVersion, _releaseVersion);
+        _createDesktopShortcut = _installedVersion is null || WindowsIntegration.HasDesktopShortcut(_installationRoot);
+
+        Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/Routine.Setup;component/Art/routine.ico"));
+        FolderPath.Text = _installationRoot;
+        FooterVersion.Text = $"[ routine v{_releaseVersion} · phosphor 16-bit ]";
+
+        // Fundo pixelado 16-bit nos cantos (centro 100% limpo e legível)
+        _backdrop = new SetupPixelBackdrop();
+        PixelBackdropHost.Content = _backdrop;
+        BodyHost.MouseMove += (_, e) => _backdrop.SetPointer(e.GetPosition(BodyHost));
+        BodyHost.MouseLeave += (_, _) => _backdrop.SetPointer(null);
+
+        StartAmbientAnimations();
+        UpdateDesktopShortcutVisual(animate: false);
+        UpdateRemovalCardsVisual(animate: false);
+
+        PrimaryAction.Click += async (_, _) => await PrimaryAsync();
+        OptionsAction.Click += async (_, _) => await SecondaryAsync();
+        ExtraAction.Click += (_, _) => OnExtraAction();
+        BrowseAction.Click += (_, _) => OpenFolderBrowser(FolderPath.Text);
+        CloseAction.Click += async (_, _) => await RequestCloseAsync();
+        CancelDialogAction.Click += (_, _) => Answer(false);
+        ConfirmAction.Click += (_, _) => Answer(true);
+
+        // Native 16-bit Folder Browser events
+        FolderCloseBtn.Click += (_, _) => CloseFolderBrowser();
+        FolderCancelBtn.Click += (_, _) => CloseFolderBrowser();
+        FolderUpBtn.Click += (_, _) => NavigateUpFolder();
+        CreateFolderBtn.Click += (_, _) => CreateSubFolder();
+        NewFolderName.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter) { e.Handled = true; CreateSubFolder(); }
+        };
+        FolderSelectBtn.Click += (_, _) => ConfirmFolderSelection();
+
+        PreviewKeyDown += async (_, e) =>
+        {
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                if (_decision is not null) Answer(false);
+                else if (_folderModalOpen) CloseFolderBrowser();
+                else await RequestCloseAsync();
             }
-            else await Screen("welcome");
         };
-        BrowseAction.Click+=(_,_)=>{
-            var picker=new OpenFolderDialog{Title="Escolha onde instalar o Routine",InitialDirectory=Path.GetDirectoryName(FolderPath.Text)};
-            if(picker.ShowDialog(this)==true) FolderPath.Text=string.Equals(Path.GetFileName(picker.FolderName),"Routine",StringComparison.OrdinalIgnoreCase)?picker.FolderName:Path.Combine(picker.FolderName,"Routine");
+        Closing += (_, e) =>
+        {
+            if (!_allowClose)
+            {
+                e.Cancel = true;
+                Dispatcher.BeginInvoke(() => _ = RequestCloseAsync());
+            }
         };
-        CloseAction.Click+=async(_,_)=>await RequestClose();
-        CancelDialogAction.Click+=async(_,_)=>await Answer(false);
-        ConfirmAction.Click+=async(_,_)=>await Answer(true);
-        PreviewKeyDown+=async(_,e)=>{if(e.Key==Key.Escape){e.Handled=true;if(decision!=null)await Answer(false);else await RequestClose();}};
-        Closing+=(_,e)=>{if(!allowClose){e.Cancel=true;Dispatcher.BeginInvoke(new Action(async()=>await RequestClose()));}};
-        Closed+=(_,_)=>{carousel.Stop();cancellation?.Dispose();};
-        carousel.Tick+=async(_,_)=>{
-            if(!busy||decision!=null)return;
-            benefit=(benefit+1)%3;
-            var variants=new[]{("No seu ritmo.\nTodos os dias.","Treinos por tempo ou repetições.\nVocê escolhe como seguir."),("Seu progresso.\nSempre à mão.","Treinos e diário alimentar.\nUma história que você constrói."),("Do seu PC.\nPara o seu treino.","Abra no celular pelo QR Code.\nSem APK. Sem complicação.")};
-            await Fade(Copy,1,0,220);if(!busy||screen!="progress"){Copy.Opacity=1;return;}Heading.Text=variants[benefit].Item1;Description.Text=variants[benefit].Item2;await Fade(Copy,0,1,600);
-        };
-        Loaded+=async(_,_)=>{await Enter();};
-        ApplyScreen();
-    }
-    void SetDesignHeight(double height,bool animate) {
-        // Keep the HWND and text at native DPI throughout panel transitions.
-        // Resizing both a Viewbox and its child re-scaled glyphs every frame.
-        Width=Math.Min(760,Math.Max(320,SystemParameters.WorkArea.Width-32));
-        Height=Math.Min(616,Math.Max(320,SystemParameters.WorkArea.Height-32));
-    }
-    void Tween(DependencyObject target,DependencyProperty property,double to,int milliseconds) {
-        double from=(double)target.GetValue(property); if(double.IsNaN(from))from=to;
-        var animation=new DoubleAnimation(from,to,TimeSpan.FromMilliseconds(Motion?milliseconds:0)){EasingFunction=new CubicEase{EasingMode=EasingMode.EaseInOut},FillBehavior=FillBehavior.Stop};
-        target.SetValue(property,to);
-        if(target is Animatable a)a.BeginAnimation(property,animation);
-        else if(target is UIElement e)e.BeginAnimation(property,animation);
-        else if(target is ContentElement c)c.BeginAnimation(property,animation);
-    }
-    async Task Fade(UIElement element,double from,double to,int duration) {
-        if(!Motion){element.Opacity=to;return;}
-        var done=new TaskCompletionSource();
-        var animation=new DoubleAnimation(from,to,TimeSpan.FromMilliseconds(duration)){EasingFunction=new CubicEase{EasingMode=EasingMode.EaseInOut},FillBehavior=FillBehavior.Stop};
-        element.Opacity=to;animation.Completed+=(_,_)=>done.TrySetResult();element.BeginAnimation(OpacityProperty,animation);await done.Task;
-    }
-    async Task Enter() {
-        await Task.WhenAll(Fade(Copy,0,1,560),Fade(Actions,0,1,680));
-    }
-    async Task Screen(string next) {
-        if(transitioning)return;transitioning=true;PrimaryAction.IsEnabled=false;OptionsAction.IsEnabled=false;
-        await Fade(Page,1,0,220);
-        screen=next;ApplyScreen();
-        bool complete=screen=="success";
-        Tween(Hero,Canvas.LeftProperty,complete?222:260,1200);Tween(Hero,Canvas.TopProperty,complete?35:45,1200);
-        Tween(Hero,WidthProperty,complete?538:500,1200);Tween(Hero,HeightProperty,complete?460:440,1200);
-        Tween(Hero,OpacityProperty,removing?.22:complete?.55:.85,1200);
-        await Task.WhenAll(Fade(Page,0,1,560),Fade(Actions,0,1,620));
-        transitioning=false;PrimaryAction.IsEnabled=true;OptionsAction.IsEnabled=true;
-    }
-    void ToggleOptions() {
-        expanded=!expanded; OptionsAction.Content=expanded?"Opções da instalação  ⌃":"Opções da instalação  ⌄";
-        OptionsPanel.IsHitTestVisible=expanded;OptionsPanel.Focusable=expanded;
-        if(!expanded&&OptionsPanel.IsKeyboardFocusWithin)OptionsAction.Focus();
-        // Measure the actual font metrics, helper text, margins and current DPI.
-        OptionsBody.Measure(new Size(Math.Max(1,OptionsPanel.ActualWidth),double.PositiveInfinity));
-        double optionsHeight=Math.Ceiling(OptionsBody.DesiredSize.Height)+8;
-        Tween(OptionsPanel,HeightProperty,expanded?optionsHeight:0,expanded?460:680);
-        // Retarget from the current opacity so rapid reversals never flash.
-        Tween(OptionsBody,OpacityProperty,expanded?1:0,expanded?460:680);
-        FolderPath.IsEnabled=DesktopShortcut.IsEnabled=BrowseAction.IsEnabled=expanded;
+        Closed += (_, _) => _cancellation?.Dispose();
 
+        ApplyScreen(animate: false);
+        Loaded += (_, _) => AnimatePageEnter(++_transitionSeq);
     }
-    void ApplyScreen() {
-        SuccessNote.Visibility=ErrorCode.Visibility=RemovalOptions.Visibility=ProgressArea.Visibility=Visibility.Collapsed;
-        Actions.Visibility=Visibility.Visible;OptionsPanel.Height=0;OptionsPanel.BeginAnimation(HeightProperty,null);expanded=false;
-        OptionsBody.BeginAnimation(OpacityProperty,null);OptionsBody.Opacity=0;Heading.FontSize=screen=="error"?36:removing?36:43;Heading.LineHeight=screen=="error"||removing?41:46;
-        PrimaryAction.Background=Ink(removing?"#FF344F":"#F3F3F5");PrimaryAction.Foreground=Ink(removing?"#FFFFFF":"#141419");
-        OptionsAction.Visibility=Visibility.Visible;FolderPath.IsEnabled=DesktopShortcut.IsEnabled=BrowseAction.IsEnabled=false;
-        FooterNote.Text="No seu PC. No seu ritmo.";
-        SetDesignHeight(removing&&screen=="welcome"?616:552,false);
-        if(screen=="welcome") {
-            Overline.Text=removing?"DO SEU JEITO, ATÉ AQUI":"SEU PRÓXIMO MOVIMENTO";
-            Heading.Text=removing?"Até o próximo\nmovimento.":"Sua rotina.\nComeça aqui.";
-            Description.Text=removing?"Vamos remover o aplicativo.\nSeus registros continuam com você.":"Um espaço para treinar, registrar\ne continuar evoluindo. Todo seu.";
-            OptionsAction.Content=removing?"↓  Exportar um backup":"Opções da instalação  ⌄";
-            PrimaryAction.Content=removing?"Desinstalar Routine   →":"Instalar Routine   →";
-            if(removing){RemovalOptions.Visibility=Visibility.Visible;Hero.Opacity=.22;}
-        } else if(screen=="progress") {
-            Overline.Text=removing?"CUIDANDO DO SEU ESPAÇO":"MENOS ATRITO. MAIS CONSTÂNCIA.";
-            Heading.Text=removing?"Saindo com\ntudo em ordem.":"No seu ritmo.\nTodos os dias.";
-            Description.Text=removing?"Removendo o app.\nCuidando dos registros que você escolheu manter.":"Treinos por tempo ou repetições.\nVocê escolhe como seguir.";
-            Actions.Visibility=Visibility.Collapsed;ProgressArea.Visibility=Visibility.Visible;
-            ProgressScale.ScaleX=0;PercentText.Text="";StageText.Text="Conferindo o ambiente…";
-            FooterNote.Text=removing?"Nenhum outro programa será alterado.":"Seus registros existentes serão mantidos.";
-        } else if(screen=="success") {
-            Overline.Text="TUDO PRONTO";Heading.Text=removing?"Aplicativo removido.\nAté o próximo passo.":"Seu espaço.\nSeu próximo passo.";
-            Description.Text=removing?(DeleteRecords.IsChecked==true?"O aplicativo e os registros selecionados foram removidos.":"Seus registros foram mantidos.\nProntos para quando você voltar."):"Abra, monte seu treino e comece.\nO acesso pelo celular já está integrado.";
-            SuccessNote.Visibility=Visibility.Visible;
-            SuccessText.Text=removing?(DeleteRecords.IsChecked==true?"Dados selecionados removidos":"Dados mantidos neste PC"):"Routine pronto para abrir";
-            PrimaryAction.Content=removing?"Concluir   →":"Abrir Routine   →";
-            PrimaryAction.Background=Ink("#F3F3F5");PrimaryAction.Foreground=Ink("#141419");
-            OptionsAction.Content=removing?"Abrir pasta dos registros":"Concluir sem abrir";
-        } else if(screen=="webview") {
-            Overline.Text="SÓ FALTA UM DETALHE";Heading.Text="Uma janela para\no seu Routine.";
-            Description.Text="O WebView2, da Microsoft, exibe o aplicativo. Vamos baixar e instalar esse componente antes de continuar. É necessário acesso à internet.";
-            PrimaryAction.Content="Preparar e continuar   →";OptionsAction.Content="Voltar";
-        } else { PrimaryAction.Content="Tentar novamente   →";OptionsAction.Content="Voltar";ErrorCode.Visibility=Visibility.Visible; }
+
+    private void StartAmbientAnimations()
+    {
+        var blink = new DoubleAnimationUsingKeyFrames { RepeatBehavior = RepeatBehavior.Forever };
+        blink.KeyFrames.Add(new DiscreteDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        blink.KeyFrames.Add(new DiscreteDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(540))));
+        blink.KeyFrames.Add(new DiscreteDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1080))));
+        TitleCursor.BeginAnimation(OpacityProperty, blink);
+
+        UpdatePlaquePulse();
     }
-    async Task Primary() {
-        if(busy||transitioning||decision!=null)return;
-        if(screen=="success") {
-            if(!removing){Process.Start(new ProcessStartInfo(Path.Combine(FolderPath.Text,"Routine.exe")){WorkingDirectory=FolderPath.Text,UseShellExecute=true});}
-            allowClose=true;Close();return;
+
+    private void UpdatePlaquePulse()
+    {
+        var accentHex = _removing
+            ? "#FF5C77"
+            : _installAction == "downgrade"
+                ? "#F6C453"
+                : "#82FB9C";
+        var plaqueBrush = new SolidColorBrush(ParseColor("#444E82"));
+        MonogramPlaque.BorderBrush = plaqueBrush;
+        var pulse = new ColorAnimation(
+            ParseColor("#232949"),
+            ParseColor(accentHex),
+            TimeSpan.FromSeconds(2.2))
+        {
+            AutoReverse = true,
+            RepeatBehavior = RepeatBehavior.Forever,
+            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+        };
+        plaqueBrush.BeginAnimation(SolidColorBrush.ColorProperty, pulse);
+    }
+
+    private static void PulseScale(ScaleTransform transform, double peak = 1.04)
+    {
+        var anim = new DoubleAnimationUsingKeyFrames();
+        anim.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        anim.KeyFrames.Add(new EasingDoubleKeyFrame(peak, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(95))) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+        anim.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(210))) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut } });
+        transform.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
+        transform.BeginAnimation(ScaleTransform.ScaleYProperty, anim.Clone());
+    }
+
+    private void OnDesktopShortcutToggle(object sender, MouseButtonEventArgs e)
+    {
+        if (_busy) return;
+        _createDesktopShortcut = !_createDesktopShortcut;
+        UpdateDesktopShortcutVisual(animate: true);
+    }
+
+    private void UpdateDesktopShortcutVisual(bool animate)
+    {
+        DesktopShortcutCard.BorderBrush = Ink(_createDesktopShortcut ? "#82FB9C" : "#444E82");
+        DesktopShortcutCard.Background = Ink(_createDesktopShortcut ? "#0E2819" : "#101222");
+        ShortcutCheckBox.BorderBrush = Ink(_createDesktopShortcut ? "#82FB9C" : "#444E82");
+        ShortcutCheckBox.Background = Ink(_createDesktopShortcut ? "#0E2819" : "#080910");
+        ShortcutCheckMark.Visibility = _createDesktopShortcut ? Visibility.Visible : Visibility.Collapsed;
+        ShortcutStateTag.Text = _createDesktopShortcut ? "[ativo]" : "[desativado]";
+        ShortcutStateTag.Foreground = Ink(_createDesktopShortcut ? "#82FB9C" : "#93B4CC");
+        if (animate)
+        {
+            PulseScale(ShortcutCardScale, 0.985);
+            PulseScale(ShortcutMarkScale, 1.25);
         }
-        if(removing&&DeleteRecords.IsChecked==true&&!programRemoved) {
-            if(!await Confirm("Apagar também seus registros?","Isso remove treinos, alimentação, progresso, backups e recuperação local da pasta de dados do Routine. Essa ação não pode ser desfeita.","Apagar e desinstalar",true))return;
-        }
-        if(screen=="error"&&(WindowsIntegration.Running(installationRoot)||await Task.Run(WindowsIntegration.DataServerRunning))) {
-            if(!await Confirm("Encerrar o Routine?","O aplicativo e o servidor serão encerrados. Celulares conectados perderão acesso. Se houver registros pendentes, resolva a confirmação no próprio Routine.","Fechar e continuar"))return;
-            WindowsIntegration.RequestClose(installationRoot);WindowsIntegration.RequestDataServerClose();await Task.Delay(1200);
-        }
-        if(!removing&&!WindowsIntegration.WebViewPresent()&&screen!="webview"){await Screen("webview");return;}
-        busy=true;closeAfterWork=false;cancellation?.Dispose();cancellation=new();var token=cancellation.Token;
-        await Screen("progress");
-        if(!removing)carousel.Start();
-        var progress=new Progress<InstallProgress>(p=>{
-            StageText.Text=p.Stage;PercentText.Text=p.Fraction.HasValue?Math.Round(p.Fraction.Value*100)+"%":"";
-            if(p.Fraction.HasValue)Tween(ProgressScale,ScaleTransform.ScaleXProperty,Math.Clamp(p.Fraction.Value,0,1),260);
+    }
+
+    private void OnSelectKeepData(object sender, MouseButtonEventArgs e)
+    {
+        if (_busy || !_deleteRecords) return;
+        _deleteRecords = false;
+        UpdateRemovalCardsVisual(animate: true);
+    }
+
+    private void OnSelectFullRemoval(object sender, MouseButtonEventArgs e)
+    {
+        if (_busy || _deleteRecords) return;
+        _deleteRecords = true;
+        UpdateRemovalCardsVisual(animate: true);
+    }
+
+    private void UpdateRemovalCardsVisual(bool animate)
+    {
+        var keep = !_deleteRecords;
+        KeepDataCard.Background = Ink(keep ? "#0E2819" : "#101222");
+        KeepDataCard.BorderBrush = Ink(keep ? "#82FB9C" : "#444E82");
+        KeepDataRadio.BorderBrush = Ink(keep ? "#82FB9C" : "#444E82");
+        KeepDataDot.Visibility = keep ? Visibility.Visible : Visibility.Collapsed;
+        KeepDataTag.Text = keep ? "[selecionado]" : "";
+
+        FullRemovalCard.Background = Ink(!keep ? "#240D15" : "#101222");
+        FullRemovalCard.BorderBrush = Ink(!keep ? "#FF5C77" : "#444E82");
+        FullRemovalRadio.BorderBrush = Ink(!keep ? "#FF5C77" : "#444E82");
+        FullRemovalDot.Visibility = !keep ? Visibility.Visible : Visibility.Collapsed;
+        FullRemovalTag.Text = !keep ? "[apagar tudo]" : "";
+
+        if (_removing && _screen == "welcome")
+            PrimaryAction.Content = _deleteRecords ? "apagar tudo e desinstalar →" : "desinstalar mantendo dados →";
+
+        if (animate)
+            PulseScale(keep ? KeepDataScale : FullRemovalScale, 0.985);
+    }
+
+    private void AnimatePageEnter(int seq)
+    {
+        var tt = new TranslateTransform(0, 10);
+        Page.RenderTransform = tt;
+        Page.Opacity = 0;
+
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            if (seq != _transitionSeq) return;
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            Page.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(240)) { EasingFunction = ease });
+            tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(10, 0, TimeSpan.FromMilliseconds(250)) { EasingFunction = ease });
         });
-        try {
-            if(WindowsIntegration.Running(installationRoot)||await Task.Run(WindowsIntegration.DataServerRunning))throw new SetupFailure("R-IN-005","O Routine ainda está aberto. Feche o aplicativo e o ícone perto do relógio para continuar. O acesso pelo celular também será encerrado.");
-            if(!removing&&!WindowsIntegration.WebViewPresent())await WindowsIntegration.InstallWebView(progress,token);
-            if(removing) {
-                if(!programRemoved){
-                    var failures=await Task.Run(()=>InstallEngine.RemoveProgram(installationRoot,progress));
-                    if(failures.Count>0)throw new SetupFailure("R-UN-002","Alguns arquivos ainda estão em uso. Feche o Routine e tente novamente. Os registros foram mantidos.");
-                    WindowsIntegration.Unregister(installationRoot);programRemoved=true;
+    }
+
+    private void TransitionToScreen(string nextScreen, Action? afterApply = null)
+    {
+        var seq = ++_transitionSeq;
+        var fadeOut = new DoubleAnimation(Page.Opacity, 0, TimeSpan.FromMilliseconds(95))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+        };
+        fadeOut.Completed += (_, _) =>
+        {
+            if (seq != _transitionSeq) return;
+            _screen = nextScreen;
+            ApplyScreen(animate: false);
+            afterApply?.Invoke();
+            AnimatePageEnter(seq);
+        };
+        Page.BeginAnimation(OpacityProperty, fadeOut);
+    }
+
+    private void PulsePlaqueCelebration()
+    {
+        var sx = new DoubleAnimationUsingKeyFrames();
+        sx.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        sx.KeyFrames.Add(new EasingDoubleKeyFrame(1.16, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(160))) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+        sx.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(380))) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut } });
+        PlaqueScale.BeginAnimation(ScaleTransform.ScaleXProperty, sx);
+        PlaqueScale.BeginAnimation(ScaleTransform.ScaleYProperty, sx.Clone());
+    }
+
+    private void ApplyScreen(bool animate = true)
+    {
+        if (animate)
+        {
+            TransitionToScreen(_screen);
+            return;
+        }
+        SuccessNote.Visibility = Visibility.Collapsed;
+        ErrorCodeBox.Visibility = Visibility.Collapsed;
+        VersionBadge.Visibility = Visibility.Collapsed;
+        DesktopShortcutCard.Visibility = Visibility.Collapsed;
+        RemovalOptions.Visibility = Visibility.Collapsed;
+        ProgressArea.Visibility = Visibility.Collapsed;
+        Actions.Visibility = Visibility.Visible;
+        OptionsPanel.Visibility = Visibility.Collapsed;
+        ExtraAction.Visibility = Visibility.Collapsed;
+        OptionsAction.Style = (Style)FindResource("GhostBtn");
+        _backdrop.SetBusy(_screen == "progress");
+
+        Title = _removing ? "routine :: desinstalar" : "routine :: instalação";
+        TitleModeText.Text = _removing ? " :: desinstalar" : $" :: {_installAction}";
+        UpdatePlaquePulse();
+
+        var accent = _removing
+            ? "#FF5C77"
+            : _installAction == "downgrade"
+                ? "#F6C453"
+                : "#82FB9C";
+        PrimaryAction.Background = Ink(accent);
+        PrimaryAction.BorderBrush = Ink(accent);
+        PrimaryAction.Foreground = Ink("#080910");
+        Overline.Foreground = Ink(accent);
+        FooterNote.Text = "[ no seu pc · no seu ritmo ]";
+
+        if (_screen == "welcome")
+        {
+            if (_removing)
+            {
+                Overline.Text = "> 01 // remover aplicativo";
+                Heading.Text = "até o próximo movimento.";
+                Description.Text = "escolha abaixo se deseja manter seus registros (padrão) ou remover completamente.";
+                RemovalOptions.Visibility = Visibility.Visible;
+                UpdateRemovalCardsVisual(animate: false);
+                OptionsAction.Content = "↓ exportar backup";
+                PrimaryAction.Content = _deleteRecords ? "apagar tudo e desinstalar →" : "desinstalar mantendo dados →";
+                if (!_launchedAsUninstaller && _installedVersion is not null)
+                {
+                    ExtraAction.Content = "← voltar";
+                    ExtraAction.Visibility = Visibility.Visible;
                 }
-                if(DeleteRecords.IsChecked==true)await Task.Run(()=>InstallEngine.RemoveData(WindowsIntegration.DataDirectory));
-            } else {
-                var target=Path.GetFullPath(FolderPath.Text);
-                var registered=WindowsIntegration.InstalledDirectory;
-                if(registered!=null&&Directory.Exists(registered)&&!InstallEngine.Full(registered).Equals(InstallEngine.Full(target),StringComparison.OrdinalIgnoreCase))throw new SetupFailure("R-IN-014","O Routine já está instalado em outra pasta. Atualize no mesmo local ou desinstale a versão anterior primeiro.");
-                var snapshot=new WindowsIntegration.IntegrationSnapshot();bool shortcut=DesktopShortcut.IsChecked==true;
-                await Task.Run(()=>{
-                    using var payload=Assembly.GetExecutingAssembly().GetManifestResourceStream("Routine.Payload.zip")??throw new SetupFailure("R-IN-002","Este arquivo é o desinstalador. Abra o Setup completo para instalar o Routine.");
-                    InstallEngine.Install(payload,target,WindowsIntegration.DataDirectory,r=>Dispatcher.Invoke(()=>WindowsIntegration.Register(r,shortcut)),()=>Dispatcher.Invoke(snapshot.Restore),progress,token);
+            }
+            else if (_installAction == "update")
+            {
+                Overline.Text = $"> 01 // atualização · v{_installedVersion} → v{_releaseVersion}";
+                Heading.Text = "nova versão pronta.";
+                Description.Text = $"atualiza o routine em {_installationRoot}. seus treinos, diário e evolução permanecem intactos.";
+                VersionBadge.Visibility = Visibility.Visible;
+                VersionBadge.BorderBrush = Ink("#82FB9C");
+                VersionBadgeText.Foreground = Ink("#82FB9C");
+                VersionBadgeText.Text = $"[ atualização ]  v{_installedVersion}  →  v{_releaseVersion}";
+                DesktopShortcutCard.Visibility = Visibility.Visible;
+                OptionsAction.Content = "desinstalar";
+                OptionsAction.Style = (Style)FindResource("DangerGhostBtn");
+                PrimaryAction.Content = "atualizar routine →";
+            }
+            else if (_installAction == "repair")
+            {
+                Overline.Text = $"> 01 // instalado · v{_installedVersion}";
+                Heading.Text = "routine já está instalado.";
+                Description.Text = $"você já tem a v{_installedVersion} em {_installationRoot}. repare os arquivos mantendo seus dados ou desinstale.";
+                VersionBadge.Visibility = Visibility.Visible;
+                VersionBadge.BorderBrush = Ink("#444E82");
+                VersionBadgeText.Foreground = Ink("#82FB9C");
+                VersionBadgeText.Text = $"[ mesma versão ]  v{_installedVersion}  ·  reparo seguro";
+                DesktopShortcutCard.Visibility = Visibility.Visible;
+                OptionsAction.Content = "desinstalar";
+                OptionsAction.Style = (Style)FindResource("DangerGhostBtn");
+                PrimaryAction.Content = "reparar instalação →";
+            }
+            else if (_installAction == "downgrade")
+            {
+                Overline.Text = $"> 01 // downgrade · v{_installedVersion} → v{_releaseVersion}";
+                Heading.Text = "versão anterior detectada.";
+                Description.Text = $"a versão v{_installedVersion} está instalada e este pacote é v{_releaseVersion}. seus registros serão mantidos, mas recomendamos exportar um backup.";
+                VersionBadge.Visibility = Visibility.Visible;
+                VersionBadge.BorderBrush = Ink("#F6C453");
+                VersionBadgeText.Foreground = Ink("#F6C453");
+                VersionBadgeText.Text = $"[ downgrade ]  v{_installedVersion}  →  v{_releaseVersion}";
+                DesktopShortcutCard.Visibility = Visibility.Visible;
+                ExtraAction.Content = "↓ backup";
+                ExtraAction.Visibility = Visibility.Visible;
+                OptionsAction.Content = "desinstalar";
+                OptionsAction.Style = (Style)FindResource("DangerGhostBtn");
+                PrimaryAction.Content = "fazer downgrade →";
+            }
+            else
+            {
+                Overline.Text = $"> 01 // instalação nativa · v{_releaseVersion}";
+                Heading.Text = "sua rotina começa aqui.";
+                Description.Text = "aplicativo windows 100% nativo em estética terminal 16-bit, com acesso pelo navegador do celular na rede local.";
+                DesktopShortcutCard.Visibility = Visibility.Visible;
+                OptionsAction.Content = "[ pasta ]";
+                PrimaryAction.Content = "instalar routine →";
+            }
+        }
+        else if (_screen == "progress")
+        {
+            Overline.Text = _removing
+                ? "> 02 // removendo arquivos"
+                : _installAction == "update"
+                    ? "> 02 // atualizando arquivos"
+                    : _installAction == "downgrade"
+                        ? "> 02 // aplicando downgrade"
+                        : _installAction == "repair"
+                            ? "> 02 // reparando arquivos"
+                            : "> 02 // instalando arquivos";
+            Heading.Text = _removing ? "saindo com tudo em ordem." : "preparando seu espaço.";
+            Description.Text = _removing
+                ? "nenhum outro programa ou componente do windows será alterado."
+                : "seus registros existentes serão preservados automaticamente.";
+            Actions.Visibility = Visibility.Collapsed;
+            ProgressArea.Visibility = Visibility.Visible;
+            ProgressFill.BeginAnimation(WidthProperty, null);
+            ProgressFill.Width = 0;
+            PercentText.Text = "";
+            StageText.Text = "conferindo ambiente…";
+        }
+        else if (_screen == "success")
+        {
+            Overline.Text = "> ok // concluído";
+            Overline.Foreground = Ink("#82FB9C");
+            Heading.Text = _removing
+                ? "aplicativo removido."
+                : _installAction == "update"
+                    ? "routine atualizado."
+                    : _installAction == "downgrade"
+                        ? "downgrade concluído."
+                        : _installAction == "repair"
+                            ? "instalação reparada."
+                            : "routine pronto para abrir.";
+            Description.Text = _removing
+                ? (_deleteRecords ? "o aplicativo e todos os registros locais foram removidos." : "o aplicativo foi removido e seus registros continuam preservados neste pc.")
+                : "abra o aplicativo, monte seu treino e conecte seu celular pelo qr code.";
+            SuccessNote.Visibility = Visibility.Visible;
+            SuccessText.Text = _removing
+                ? (_deleteRecords ? "[ok] remoção completa concluída" : "[ok] dados preservados em %LOCALAPPDATA%\\Routine")
+                : $"[ok] routine v{_releaseVersion} pronto" + (_createDesktopShortcut ? " · atalho na área de trabalho criado" : "");
+            PrimaryAction.Background = Ink("#82FB9C");
+            PrimaryAction.BorderBrush = Ink("#82FB9C");
+            PrimaryAction.Foreground = Ink("#080910");
+            PrimaryAction.Content = _removing ? "concluir →" : "abrir routine →";
+            OptionsAction.Content = _removing && !_deleteRecords ? "abrir pasta de dados" : "fechar";
+            PulsePlaqueCelebration();
+        }
+        else
+        {
+            ErrorCodeBox.Visibility = Visibility.Visible;
+            PrimaryAction.Content = "tentar novamente →";
+            OptionsAction.Content = "voltar";
+        }
+    }
+
+    private async void OnExtraAction()
+    {
+        if (_busy) return;
+        if (_removing && !_launchedAsUninstaller)
+        {
+            _removing = false;
+            TransitionToScreen("welcome");
+        }
+        else if (!_removing && _installAction == "downgrade")
+        {
+            await ExportBackupAsync();
+        }
+    }
+
+    private async Task SecondaryAsync()
+    {
+        if (_busy) return;
+        if (_screen == "welcome" && !_removing)
+        {
+            if (_installedVersion is not null)
+            {
+                // Entrar no fluxo de desinstalação com transição suave
+                _removing = true;
+                _deleteRecords = false;
+                TransitionToScreen("welcome");
+                return;
+            }
+            var opening = OptionsPanel.Visibility != Visibility.Visible;
+            if (opening)
+            {
+                OptionsPanel.Visibility = Visibility.Visible;
+                OptionsAction.Content = "[ ocultar pasta ]";
+                var tt = new TranslateTransform(0, -8);
+                OptionsPanel.RenderTransform = tt;
+                OptionsPanel.Opacity = 0;
+                OptionsPanel.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)));
+                tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-8, 0, TimeSpan.FromMilliseconds(200))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
                 });
             }
-            carousel.Stop();
-            if(decision!=null){DialogHeading.Text="A operação foi concluída.";DialogDescription.Text=removing?"O Routine já foi removido. Você pode fechar esta janela.":"O Routine já foi instalado. Fechar esta janela mantém o aplicativo instalado.";ConfirmAction.Content="Fechar";await decision.Task;}
-            busy=false;
-            if(closeAfterWork){allowClose=true;Close();return;}
-            await Screen("success");
-        } catch(OperationCanceledException) {busy=false;carousel.Stop();if(closeAfterWork){allowClose=true;Close();}else await Screen("welcome");}
-        catch(Exception error) {
-            busy=false;carousel.Stop();Log(error);
-            await Screen("error");
-            var known=error.GetBaseException() as SetupFailure;
-            Overline.Text="VAMOS RESOLVER";Heading.Text=known?.Code=="R-IN-005"?"O Routine ainda\nestá aberto.":programRemoved?"Aplicativo removido.\nHá dados pendentes.":"Vamos tentar\nmais uma vez.";
-            Description.Text=known?.Message??(programRemoved?"Não foi possível apagar todos os registros selecionados. Tente novamente para concluir essa etapa.":"Não foi possível concluir a operação. Confira as permissões e tente novamente. Seus registros foram preservados.");
-            ErrorCode.Text=known?.Code??(removing?"R-UN-001":"R-IN-001");
-        } finally {carousel.Stop();}
-    }
-    async Task ExportBackup() {
-        if(await Task.Run(WindowsIntegration.DataServerRunning)){await Confirm("Salve seus registros primeiro","Feche o Routine para exportar uma cópia consistente. Se houver alterações pendentes no celular, sincronize antes.","Entendi");return;}
-        var picker=new SaveFileDialog{Title="Guardar backup do Routine",Filter="Backup Routine (*.zip)|*.zip",FileName="Routine-registros-"+DateTime.Now.ToString("yyyy-MM-dd")+".zip",OverwritePrompt=true};
-        if(picker.ShowDialog(this)!=true)return;
-        try {if(File.Exists(picker.FileName)){await Confirm("Escolha outro nome","Já existe um arquivo nesse local. Para preservar seu backup anterior, escolha outro nome.","Entendi");return;}WindowsIntegration.ExportData(picker.FileName);OptionsAction.Content="✓  Backup exportado";}
-        catch(Exception e){Log(e);await Confirm("Não foi possível exportar",e.GetBaseException().Message,"Entendi");}
-    }
-    async Task<bool> Confirm(string title,string text,string action,bool danger=false) {
-        if(decision!=null)return false;priorFocus=Keyboard.FocusedElement;decision=new(TaskCreationOptions.RunContinuationsAsynchronously);
-        DialogHeading.Text=title;DialogDescription.Text=text;ConfirmAction.Content=action;ConfirmAction.Background=Ink(danger?"#FF344F":"#F3F3F5");ConfirmAction.Foreground=Ink(danger?"#FFFFFF":"#141419");
-        DialogOverlay.Visibility=Visibility.Visible;MainContent.IsEnabled=false;MainContent.Effect=new BlurEffect{Radius=4};CancelDialogAction.IsEnabled=ConfirmAction.IsEnabled=true;
-        CancelDialogAction.Focus();_=Fade(DialogOverlay,0,1,340);_=Fade(DialogCard,0,1,540);
-        var pending=decision;return await pending.Task;
-    }
-    async Task Answer(bool value) {
-        if(decision==null||!ConfirmAction.IsEnabled)return;
-        var pending=decision;CancelDialogAction.IsEnabled=ConfirmAction.IsEnabled=false;
-        await Task.WhenAll(Fade(DialogOverlay,1,0,360),Fade(DialogCard,1,0,360));
-        DialogOverlay.Visibility=Visibility.Collapsed;MainContent.IsEnabled=true;MainContent.Effect=null;decision=null;priorFocus?.Focus();pending.TrySetResult(value);
-    }
-    async Task RequestClose() {
-        if(decision!=null||allowClose)return;
-        if(busy) {
-            if(!await Confirm("Interromper a preparação?","Se a operação ainda estiver em preparação, os arquivos temporários serão limpos. Seus registros existentes serão mantidos. Uma etapa já concluída não é desfeita ao fechar a janela.","Interromper"))return;
-            closeAfterWork=true;cancellation?.Cancel();if(busy)return;
+            else
+            {
+                OptionsAction.Content = "[ pasta ]";
+                var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(130));
+                fade.Completed += (_, _) => OptionsPanel.Visibility = Visibility.Collapsed;
+                OptionsPanel.BeginAnimation(OpacityProperty, fade);
+            }
         }
-        allowClose=true;Close();
+        else if (_screen == "welcome" && _removing)
+        {
+            await ExportBackupAsync();
+        }
+        else if (_screen == "success")
+        {
+            if (_removing && !_deleteRecords && Directory.Exists(WindowsIntegration.DataDirectory))
+                Process.Start(new ProcessStartInfo(WindowsIntegration.DataDirectory) { UseShellExecute = true });
+            else
+            {
+                _allowClose = true;
+                Close();
+            }
+        }
+        else
+        {
+            TransitionToScreen("welcome");
+        }
     }
-    static void Log(Exception error) {
-        try {var folder=Path.Combine(WindowsIntegration.DataDirectory,".runtime");Directory.CreateDirectory(folder);var file=Path.Combine(folder,"setup-diagnostics.log");if(File.Exists(file)&&new FileInfo(file).Length>131072)File.WriteAllText(file,"");File.AppendAllText(file,DateTimeOffset.Now.ToString("O")+" "+error+Environment.NewLine);}catch{}
+
+    private async Task PrimaryAsync()
+    {
+        if (_busy || _decision is not null) return;
+
+        if (_screen == "success")
+        {
+            if (!_removing)
+            {
+                Process.Start(new ProcessStartInfo(Path.Combine(FolderPath.Text, "Routine.exe"))
+                {
+                    WorkingDirectory = FolderPath.Text,
+                    UseShellExecute = true
+                });
+            }
+            _allowClose = true;
+            Close();
+            return;
+        }
+
+        if (!_removing && _installAction == "downgrade")
+        {
+            if (!await ConfirmAsync(
+                "confirmar downgrade?",
+                $"a versão instalada é v{_installedVersion} e este pacote é v{_releaseVersion}. seus registros serão mantidos, mas versões anteriores podem não reconhecer recursos mais novos. deseja continuar?",
+                "aplicar downgrade"))
+                return;
+        }
+
+        if (_removing && _deleteRecords && !_programRemoved)
+        {
+            if (!await ConfirmAsync(
+                "apagar também seus registros?",
+                "isso remove permanentemente treinos, diário alimentar, evolução e backups locais em %LOCALAPPDATA%\\Routine. essa ação não pode ser desfeita.",
+                "apagar tudo e desinstalar",
+                danger: true))
+                return;
+        }
+
+        if (_screen == "error" && (WindowsIntegration.Running(_installationRoot) || await Task.Run(WindowsIntegration.DataServerRunning)))
+        {
+            if (!await ConfirmAsync("encerrar o routine?", "o aplicativo e o servidor local serão encerrados para concluir a operação.", "fechar e continuar"))
+                return;
+            WindowsIntegration.RequestClose(_installationRoot);
+            WindowsIntegration.RequestDataServerClose();
+            await Task.Delay(1200);
+        }
+
+        _busy = true;
+        _closeAfterWork = false;
+        _cancellation?.Dispose();
+        _cancellation = new CancellationTokenSource();
+        var token = _cancellation.Token;
+
+        TransitionToScreen("progress");
+
+        var progress = new Progress<InstallProgress>(p =>
+        {
+            StageText.Text = p.Stage.ToLowerInvariant();
+            if (p.Fraction.HasValue)
+            {
+                var frac = Math.Clamp(p.Fraction.Value, 0, 1);
+                PercentText.Text = $"{Math.Round(frac * 100)}%";
+                if (ProgressFill.Parent is FrameworkElement track)
+                {
+                    var targetW = Math.Max(0, (track.ActualWidth - 2) * frac);
+                    ProgressFill.BeginAnimation(WidthProperty, new DoubleAnimation(targetW, TimeSpan.FromMilliseconds(180))
+                    {
+                        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                    });
+                }
+            }
+        });
+
+        try
+        {
+            if (WindowsIntegration.Running(_installationRoot) || await Task.Run(WindowsIntegration.DataServerRunning))
+                throw new SetupFailure("R-IN-005", "o routine ainda está aberto. feche o aplicativo e o ícone na bandeja para continuar.");
+
+            if (_removing)
+            {
+                if (!_programRemoved)
+                {
+                    var failures = await Task.Run(() => InstallEngine.RemoveProgram(_installationRoot, progress));
+                    if (failures.Count > 0)
+                        throw new SetupFailure("R-UN-002", "alguns arquivos ainda estão em uso. feche o routine e tente novamente.");
+                    WindowsIntegration.Unregister(_installationRoot);
+                    _programRemoved = true;
+                }
+                if (_deleteRecords)
+                    await Task.Run(() => InstallEngine.RemoveData(WindowsIntegration.DataDirectory));
+            }
+            else
+            {
+                var target = Path.GetFullPath(FolderPath.Text);
+                var registered = WindowsIntegration.InstalledDirectory;
+                if (registered is not null && Directory.Exists(registered) &&
+                    !InstallEngine.Full(registered).Equals(InstallEngine.Full(target), StringComparison.OrdinalIgnoreCase))
+                    throw new SetupFailure("R-IN-014", "o routine já está instalado em outra pasta. atualize no mesmo local ou desinstale antes.");
+
+                var snapshot = new WindowsIntegration.IntegrationSnapshot();
+                var shortcut = _createDesktopShortcut;
+                await Task.Run(() =>
+                {
+                    using var payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("Routine.Payload.zip")
+                        ?? throw new SetupFailure("R-IN-002", "este arquivo é o desinstalador. abra o setup completo para instalar o routine.");
+                    InstallEngine.Install(payload, target, WindowsIntegration.DataDirectory,
+                        r => Dispatcher.Invoke(() => WindowsIntegration.Register(r, shortcut)),
+                        () => Dispatcher.Invoke(snapshot.Restore),
+                        progress, token);
+                });
+            }
+
+            _busy = false;
+            if (_closeAfterWork) { _allowClose = true; Close(); return; }
+            TransitionToScreen("success");
+        }
+        catch (OperationCanceledException)
+        {
+            _busy = false;
+            if (_closeAfterWork) { _allowClose = true; Close(); }
+            else { TransitionToScreen("welcome"); }
+        }
+        catch (Exception error)
+        {
+            _busy = false;
+            Log(error);
+            var known = error.GetBaseException() as SetupFailure;
+            TransitionToScreen("error", () =>
+            {
+                Overline.Text = "> erro // ação necessária";
+                Heading.Text = known?.Code == "R-IN-005" ? "o routine está aberto." : "não foi possível concluir.";
+                Description.Text = known?.Message ?? "confira as permissões da pasta e tente novamente. seus registros foram preservados.";
+                ErrorCode.Text = known?.Code ?? (_removing ? "R-UN-001" : "R-IN-001");
+            });
+        }
+    }
+
+    // ─── Native 16-bit In-App Folder Browser ────────────────────────────────
+    private void OpenFolderBrowser(string initial)
+    {
+        if (_busy || _folderModalOpen) return;
+        _folderModalOpen = true;
+        var start = initial;
+        if (string.IsNullOrWhiteSpace(start) || !Directory.Exists(start))
+            start = Path.GetDirectoryName(initial) ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (!Directory.Exists(start))
+            start = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+        PopulateDrives();
+        LoadFolderDirectory(start);
+
+        FolderOverlay.Visibility = Visibility.Visible;
+        FolderOverlay.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)));
+        var pop = new DoubleAnimation(0.95, 1.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+        FolderScale.BeginAnimation(ScaleTransform.ScaleXProperty, pop);
+        FolderScale.BeginAnimation(ScaleTransform.ScaleYProperty, pop.Clone());
+        MainContent.IsEnabled = false;
+    }
+
+    private void CloseFolderBrowser()
+    {
+        if (!_folderModalOpen) return;
+        _folderModalOpen = false;
+        MainContent.IsEnabled = true;
+
+        var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
+        var fade = new DoubleAnimation(FolderOverlay.Opacity, 0, TimeSpan.FromMilliseconds(130)) { EasingFunction = ease };
+        var shrink = new DoubleAnimation(1.0, 0.96, TimeSpan.FromMilliseconds(130)) { EasingFunction = ease };
+        fade.Completed += (_, _) =>
+        {
+            if (!_folderModalOpen) FolderOverlay.Visibility = Visibility.Collapsed;
+        };
+        FolderOverlay.BeginAnimation(OpacityProperty, fade);
+        FolderScale.BeginAnimation(ScaleTransform.ScaleXProperty, shrink);
+        FolderScale.BeginAnimation(ScaleTransform.ScaleYProperty, shrink.Clone());
+    }
+
+    private void OnFolderBackdropClick(object sender, MouseButtonEventArgs e)
+    {
+        if (ReferenceEquals(e.OriginalSource, FolderOverlay))
+        {
+            e.Handled = true;
+            CloseFolderBrowser();
+        }
+    }
+
+    private void PopulateDrives()
+    {
+        DrivePills.Children.Clear();
+        foreach (var drive in DriveInfo.GetDrives().Where(d => d.IsReady))
+        {
+            var root = drive.RootDirectory.FullName;
+            var btn = new Button
+            {
+                Content = root.TrimEnd('\\'),
+                Style = (Style)FindResource("GhostBtn"),
+                Padding = new Thickness(10, 5, 10, 5),
+                Margin = new Thickness(0, 0, 6, 4)
+            };
+            btn.Click += (_, _) => LoadFolderDirectory(root);
+            DrivePills.Children.Add(btn);
+        }
+    }
+
+    private void LoadFolderDirectory(string path)
+    {
+        try
+        {
+            var full = Path.GetFullPath(path);
+            if (!Directory.Exists(full)) return;
+            _browserPath = full;
+            FolderCurrentPath.Text = full;
+            var resolved = string.Equals(Path.GetFileName(full.TrimEnd('\\')), "Routine", StringComparison.OrdinalIgnoreCase)
+                ? full
+                : Path.Combine(full, "Routine");
+            FolderPreviewTarget.Text = $"destino: {resolved}";
+
+            FolderList.Children.Clear();
+            var dirs = Directory.EnumerateDirectories(full)
+                .Where(d =>
+                {
+                    try
+                    {
+                        var attr = File.GetAttributes(d);
+                        return (attr & (FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint)) == 0;
+                    }
+                    catch { return false; }
+                })
+                .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (dirs.Count == 0)
+            {
+                FolderList.Children.Add(new TextBlock
+                {
+                    Text = "(nenhuma subpasta visível aqui)",
+                    FontFamily = (FontFamily)FindResource("MonoFont"),
+                    FontSize = 11.5,
+                    Foreground = Ink("#93B4CC"),
+                    Margin = new Thickness(10, 12, 10, 12)
+                });
+                return;
+            }
+
+            foreach (var dir in dirs)
+            {
+                var name = Path.GetFileName(dir);
+                var row = new Button
+                {
+                    Content = $"> {name}/",
+                    Style = (Style)FindResource("FolderRowBtn"),
+                    HorizontalAlignment = HorizontalAlignment.Stretch
+                };
+                row.Click += (_, _) => LoadFolderDirectory(dir);
+                FolderList.Children.Add(row);
+            }
+        }
+        catch
+        {
+            FolderList.Children.Clear();
+            FolderList.Children.Add(new TextBlock
+            {
+                Text = "sem permissão para listar esta pasta.",
+                FontFamily = (FontFamily)FindResource("MonoFont"),
+                FontSize = 11.5,
+                Foreground = Ink("#FF5C77"),
+                Margin = new Thickness(10, 12, 10, 12)
+            });
+        }
+    }
+
+    private void NavigateUpFolder()
+    {
+        if (string.IsNullOrWhiteSpace(_browserPath)) return;
+        var parent = Directory.GetParent(_browserPath.TrimEnd('\\'));
+        if (parent is not null) LoadFolderDirectory(parent.FullName);
+    }
+
+    private void CreateSubFolder()
+    {
+        var name = (NewFolderName.Text ?? "").Trim();
+        if (string.IsNullOrEmpty(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return;
+        try
+        {
+            var next = Path.Combine(_browserPath, name);
+            Directory.CreateDirectory(next);
+            NewFolderName.Text = "";
+            LoadFolderDirectory(next);
+        }
+        catch { }
+    }
+
+    private void ConfirmFolderSelection()
+    {
+        if (!string.IsNullOrWhiteSpace(_browserPath))
+        {
+            FolderPath.Text = string.Equals(Path.GetFileName(_browserPath.TrimEnd('\\')), "Routine", StringComparison.OrdinalIgnoreCase)
+                ? _browserPath
+                : Path.Combine(_browserPath, "Routine");
+        }
+        CloseFolderBrowser();
+    }
+
+    private async Task ExportBackupAsync()
+    {
+        if (await Task.Run(WindowsIntegration.DataServerRunning))
+        {
+            await ConfirmAsync("feche o routine primeiro", "encerre o routine para exportar uma cópia consistente dos seus registros.", "entendi");
+            return;
+        }
+        var picker = new SaveFileDialog
+        {
+            Title = "guardar backup do routine",
+            Filter = "Backup Routine (*.zip)|*.zip",
+            FileName = $"Routine-registros-{DateTime.Now:yyyy-MM-dd}.zip",
+            OverwritePrompt = true
+        };
+        if (picker.ShowDialog(this) != true) return;
+        try
+        {
+            WindowsIntegration.ExportData(picker.FileName);
+            if (_removing) OptionsAction.Content = "✓ backup exportado";
+            else ExtraAction.Content = "✓ backup salvo";
+        }
+        catch (Exception e)
+        {
+            Log(e);
+            await ConfirmAsync("erro ao exportar", e.GetBaseException().Message, "entendi");
+        }
+    }
+
+    private Task<bool> ConfirmAsync(string title, string text, string action, bool danger = false)
+    {
+        if (_decision is not null) return Task.FromResult(false);
+        _decision = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        DialogHeading.Text = $"> {title}";
+        DialogDescription.Text = text;
+        ConfirmAction.Content = action;
+        ConfirmAction.Background = Ink(danger ? "#FF5C77" : "#82FB9C");
+        ConfirmAction.BorderBrush = Ink(danger ? "#FF5C77" : "#82FB9C");
+        ConfirmAction.Foreground = Ink("#080910");
+        DialogOverlay.Visibility = Visibility.Visible;
+        DialogOverlay.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)));
+        var pop = new DoubleAnimation(0.95, 1.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+        DialogScale.BeginAnimation(ScaleTransform.ScaleXProperty, pop);
+        DialogScale.BeginAnimation(ScaleTransform.ScaleYProperty, pop.Clone());
+        MainContent.IsEnabled = false;
+        return _decision.Task;
+    }
+
+    private void OnDialogBackdropClick(object sender, MouseButtonEventArgs e)
+    {
+        if (ReferenceEquals(e.OriginalSource, DialogOverlay))
+        {
+            e.Handled = true;
+            Answer(false);
+        }
+    }
+
+    private void Answer(bool value)
+    {
+        if (_decision is null) return;
+        var pending = _decision;
+        _decision = null;
+        MainContent.IsEnabled = true;
+
+        var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
+        var fade = new DoubleAnimation(DialogOverlay.Opacity, 0, TimeSpan.FromMilliseconds(130)) { EasingFunction = ease };
+        var shrink = new DoubleAnimation(1.0, 0.96, TimeSpan.FromMilliseconds(130)) { EasingFunction = ease };
+        fade.Completed += (_, _) =>
+        {
+            if (_decision is null) DialogOverlay.Visibility = Visibility.Collapsed;
+        };
+        DialogOverlay.BeginAnimation(OpacityProperty, fade);
+        DialogScale.BeginAnimation(ScaleTransform.ScaleXProperty, shrink);
+        DialogScale.BeginAnimation(ScaleTransform.ScaleYProperty, shrink.Clone());
+
+        pending.TrySetResult(value);
+    }
+
+    private async Task RequestCloseAsync()
+    {
+        if (_decision is not null || _allowClose) return;
+        if (_busy)
+        {
+            if (!await ConfirmAsync("interromper operação?", "os arquivos temporários serão limpos e seus registros existentes permanecerão intactos.", "interromper"))
+                return;
+            _closeAfterWork = true;
+            _cancellation?.Cancel();
+            if (_busy) return;
+        }
+        _allowClose = true;
+        Close();
+    }
+
+    private static void Log(Exception error)
+    {
+        try
+        {
+            var folder = Path.Combine(WindowsIntegration.DataDirectory, ".runtime");
+            Directory.CreateDirectory(folder);
+            var file = Path.Combine(folder, "setup-diagnostics.log");
+            File.AppendAllText(file, $"{DateTimeOffset.Now:O} {error}{Environment.NewLine}");
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Campo pixelado vivo 5-tons Phosphor nas bordas do instalador (zona central 100% protegida).
+    /// </summary>
+    private sealed class SetupPixelBackdrop : FrameworkElement
+    {
+        private readonly DispatcherTimer _timer;
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+        private readonly SolidColorBrush[] _ramp;
+        private Point? _pointer;
+        private double _heat;
+        private bool _busy;
+
+        public SetupPixelBackdrop()
+        {
+            ClipToBounds = true;
+            SnapsToDevicePixels = true;
+            RenderOptions.SetEdgeMode(this, EdgeMode.Aliased);
+
+            var hexes = new[] { "#122B20", "#1E593B", "#39A66A", "#82FB9C", "#D6FFE0" };
+            _ramp = new SolidColorBrush[hexes.Length];
+            for (var i = 0; i < hexes.Length; i++)
+            {
+                var b = new SolidColorBrush(ParseColor(hexes[i]));
+                b.Freeze();
+                _ramp[i] = b;
+            }
+
+            _timer = new DispatcherTimer(DispatcherPriority.Render)
+            {
+                Interval = TimeSpan.FromMilliseconds(60)
+            };
+            _timer.Tick += (_, _) =>
+            {
+                if (!_pointer.HasValue && _heat > 0.01)
+                    _heat = Math.Max(0, _heat - 0.08);
+                InvalidateVisual();
+            };
+
+            Loaded += (_, _) => _timer.Start();
+            Unloaded += (_, _) => _timer.Stop();
+        }
+
+        public void SetPointer(Point? pt)
+        {
+            _pointer = pt;
+            if (pt.HasValue) _heat = 1.0;
+        }
+
+        public void SetBusy(bool busy) => _busy = busy;
+
+        private static double Hash(int x, int y)
+        {
+            unchecked
+            {
+                var h = (uint)(x * 374761393 + y * 668265263 + 1013904223);
+                h = (h ^ (h >> 13)) * 1274126177;
+                h ^= h >> 16;
+                return (h & 0xFFFF) / 65535.0;
+            }
+        }
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            var w = ActualWidth;
+            var h = ActualHeight;
+            if (w <= 8 || h <= 8) return;
+
+            const double cell = 12.0;
+            const double px = 9.0;
+            var cols = (int)Math.Ceiling(w / cell);
+            var rows = (int)Math.Ceiling(h / cell);
+            var speed = _busy ? 2.4 : 1.05;
+            var t = _clock.Elapsed.TotalSeconds * speed;
+
+            for (var r = 0; r < rows; r++)
+            {
+                var ny = r / (double)Math.Max(1, rows - 1);
+                for (var c = 0; c < cols; c++)
+                {
+                    var nx = c / (double)Math.Max(1, cols - 1);
+
+                    // Zona central 100% protegida para leitura impecável do instalador
+                    var dx = (nx - 0.5) / 0.42;
+                    var dy = (ny - 0.5) / 0.43;
+                    var dist2 = dx * dx + dy * dy;
+                    if (dist2 < 1.0) continue;
+
+                    var clearance = Math.Clamp((dist2 - 1.0) / 0.65, 0.0, 1.0);
+                    var edgeX = Math.Abs(nx - 0.5) * 2.0;
+                    var edgeY = Math.Abs(ny - 0.5) * 2.0;
+                    var corner = (Math.Pow(edgeX, 2.0) * 0.55 + Math.Pow(edgeY, 2.0) * 0.45) * clearance;
+
+                    var boost = 0.0;
+                    if (_pointer is Point mp && _heat > 0.01)
+                    {
+                        var d = double.Hypot(c * cell + px * 0.5 - mp.X, r * cell + px * 0.5 - mp.Y);
+                        if (d < 110)
+                        {
+                            var n = 1.0 - d / 110.0;
+                            boost = n * n * _heat * clearance;
+                        }
+                    }
+
+                    var rnd = Hash(c, r);
+                    if (rnd > corner && boost < 0.25) continue;
+
+                    var phase = Hash(c + 19, r + 37) * Math.PI * 2.0;
+                    var wave = 0.5 + 0.5 * Math.Sin(t + phase + nx * 2.0 - ny * 1.8);
+                    var energy = Math.Clamp(corner * 0.48 + wave * 0.36 + boost * 0.72, 0.0, 0.999);
+                    var idx = Math.Clamp((int)(energy * _ramp.Length), 0, _ramp.Length - 1);
+                    dc.DrawRectangle(_ramp[idx], null, new Rect(c * cell, r * cell, px, px));
+                }
+            }
+        }
     }
 }
