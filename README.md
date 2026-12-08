@@ -110,7 +110,7 @@ O padrão é o **`phosphor`**, mas coloquei mais 6 temas da suíte pra trocar na
   <a href="https://github.com/gusynth/routine/releases"><strong>Baixar instalador para Windows (x64) →</strong></a>
 </p>
 
-1. Vai na aba de **Releases** e baixa o `Routine-1.1.0-Setup.exe`.
+1. Vai na aba de **Releases** e baixa o `Routine-1.1.1-Setup.exe`.
 2. Abre o instalador. Ele já detecta sozinho se é instalação nova, atualização, reparo ou downgrade, deixa escolher o atalho na área de trabalho e tem navegador de pastas próprio.
 3. Terminou, só clicar em **Abrir Routine**.
 

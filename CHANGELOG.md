@@ -2,6 +2,11 @@
 
 Mudanças entregues a partir da primeira versão pública. Propostas e prioridades futuras estão no [roadmap](docs/ROADMAP.md).
 
+## 1.1.1 — 2026-12-08
+
+- Corrige bug crítico no Diário Alimentar do Desktop onde o autosave recriava a tela, saltando de volta para o dia de hoje e removendo o foco de digitação.
+- Preserva foco de texto e modais abertos durante atualizações de estado em segundo plano, além de salvar rascunhos pendentes ao trocar de dia ou aba.
+
 ## 1.1.0 — 2026-12-07
 
 - Aplicativo Windows 100% nativo em WPF (.NET 10) com estética terminal 16-bit (`phosphor`) e 7 temas da suíte.

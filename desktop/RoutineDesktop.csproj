@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationIcon>../assets/routine.ico</ApplicationIcon>
     <AssemblyName>RoutineDesktop</AssemblyName>
-    <Version>1.1.0</Version>
+    <Version>1.1.1</Version>
     <RootNamespace>RoutineDesktop</RootNamespace>
     <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
   </PropertyGroup>
