@@ -46,6 +46,8 @@ public sealed class DiaryView : UserControl
     private TextBlock? _dayStatusBadgeText;
     private Border? _dayStatusBadge;
     private string _currentStatus = "";
+    private bool _savingSelf;
+    private int _lastSelfSavedRevision = -1;
 
     public DiaryView(RoutineApiClient api, Action<UIElement> showModal, Action closeModal)
     {
@@ -60,6 +62,34 @@ public sealed class DiaryView : UserControl
             await SaveEntryAsync(_currentStatus == "complete" ? "complete" : "draft");
         };
 
+        Unloaded += (_, _) => FlushPendingSave();
+
+        Render();
+    }
+
+    public void FlushPendingSave()
+    {
+        if (!_autosaveTimer.IsEnabled) return;
+        _autosaveTimer.Stop();
+        _ = SaveEntryAsync(_currentStatus == "complete" ? "complete" : "draft");
+    }
+
+    public void HandleExternalStateChanged()
+    {
+        if (_savingSelf || _api.Revision == _lastSelfSavedRevision) return;
+        if (_autosaveTimer.IsEnabled || _mealInputs.Values.Any(tb => tb.IsKeyboardFocused))
+        {
+            ToastHub.Ok("dados atualizados externamente · seu texto foi preservado");
+            return;
+        }
+        Render();
+    }
+
+    private void SwitchDate(DateOnly nextDate)
+    {
+        if (nextDate == _selectedDate) return;
+        FlushPendingSave();
+        _selectedDate = nextDate;
         Render();
     }
 
@@ -88,9 +118,9 @@ public sealed class DiaryView : UserControl
 
         // Cabeçalho com navegação de data
         var navRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        var prevBtn = UiFactory.CreateButton("←", () => { _selectedDate = _selectedDate.AddDays(-1); Render(); });
-        var todayBtn = UiFactory.CreateButton("hoje", () => { _selectedDate = DateOnly.FromDateTime(DateTime.Now); Render(); });
-        var nextBtn = UiFactory.CreateButton("→", () => { _selectedDate = _selectedDate.AddDays(1); Render(); });
+        var prevBtn = UiFactory.CreateButton("←", () => SwitchDate(_selectedDate.AddDays(-1)));
+        var todayBtn = UiFactory.CreateButton("hoje", () => SwitchDate(DateOnly.FromDateTime(DateTime.Now)));
+        var nextBtn = UiFactory.CreateButton("→", () => SwitchDate(_selectedDate.AddDays(1)));
         todayBtn.Margin = new Thickness(6, 0, 6, 0);
         navRow.Children.Add(prevBtn);
         navRow.Children.Add(todayBtn);
@@ -204,7 +234,7 @@ public sealed class DiaryView : UserControl
                 Margin = new Thickness(i == 0 ? 0 : 6, 0, 0, 0),
                 HorizontalAlignment = HorizontalAlignment.Stretch
             };
-            btn.Click += (_, _) => { _selectedDate = day; Render(); };
+            btn.Click += (_, _) => SwitchDate(day);
             Grid.SetColumn(btn, i);
             stripGrid.Children.Add(btn);
         }
@@ -615,11 +645,27 @@ public sealed class DiaryView : UserControl
 
     private async Task SaveEntryAsync(string status)
     {
+        var targetDateKey = DateKey;
+        var entry = CollectCurrentEntry(status);
         var next = _api.CloneState();
-        next.Diary[DateKey] = CollectCurrentEntry(status);
-        var ok = await _api.SaveStateAsync(next);
-        if (_statusHint is not null)
-            _statusHint.Text = ok ? $"salvo às {DateTime.Now:HH:mm:ss}" : "salvo localmente (aguardando sync)";
+        next.Diary[targetDateKey] = entry;
+        _savingSelf = true;
+        try
+        {
+            var ok = await _api.SaveStateAsync(next);
+            if (ok) _lastSelfSavedRevision = _api.Revision;
+            if (targetDateKey == DateKey)
+            {
+                _currentStatus = status;
+                RefreshLiveIndicators();
+                if (_statusHint is not null)
+                    _statusHint.Text = ok ? $"salvo às {DateTime.Now:HH:mm:ss}" : "salvo localmente (aguardando sync)";
+            }
+        }
+        finally
+        {
+            _savingSelf = false;
+        }
     }
 
     private void CopyMarkdown()

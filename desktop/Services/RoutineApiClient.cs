@@ -350,7 +350,7 @@ public sealed class RoutineApiClient : IDisposable
                             {
                                 DevicesChanged?.Invoke();
                             }
-                            else if (int.TryParse(data, out var rev) && rev != Revision)
+                            else if (int.TryParse(data, out var rev) && rev > Revision)
                             {
                                 await LoadStateAsync(ct);
                             }

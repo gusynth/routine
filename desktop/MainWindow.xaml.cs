@@ -76,7 +76,18 @@ public partial class MainWindow : Window
         _api.StateChanged += () => Dispatcher.Invoke(() =>
         {
             UpdateChromeStatus();
-            if (_currentTab != "training") RenderCurrentTab(animate: false);
+            if (_currentTab == "training") return;
+            if (Viewport.Content is DiaryView diary)
+            {
+                diary.HandleExternalStateChanged();
+                return;
+            }
+            if (ModalOverlay.Visibility == Visibility.Visible ||
+                Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase)
+            {
+                return;
+            }
+            RenderCurrentTab(animate: false);
         });
         _api.SyncStatusChanged += () => Dispatcher.Invoke(UpdateChromeStatus);
         _api.ConflictDetected += (remote, rev) => Dispatcher.Invoke(() => ShowConflictModal(remote, rev));
@@ -162,6 +173,9 @@ public partial class MainWindow : Window
                 });
             return;
         }
+
+        if (Viewport.Content is DiaryView currentDiary && tab != "diary")
+            currentDiary.FlushPendingSave();
 
         _currentTab = tab;
         foreach (var (k, btn) in _navButtons)
