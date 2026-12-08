@@ -2,14 +2,13 @@
 
 Mudanças entregues a partir da primeira versão pública. Propostas e prioridades futuras estão no [roadmap](docs/ROADMAP.md).
 
-## Em desenvolvimento — v1.1
+## 1.1.0 — 2026-12-07
 
-- Pareamento com convite temporário e confirmação no PC.
-- Lista de aparelhos, expiração de sessões e remoção de acesso.
-- Proteção de APIs, backups e conexão em tempo real; recuperação local preservada ao perder autorização.
-- Fluxo de entrada com estados de espera/erro e controles adaptados ao celular.
-
-Ainda local, sem novo instalador ou publicação. O transporte continua HTTP na rede privada.
+- Aplicativo Windows 100% nativo em WPF (.NET 10) com estética terminal 16-bit (`phosphor`) e 7 temas da suíte.
+- Interface mobile redesenhada (Pocket Terminal 16-bit) com Hero animado, média real de duração por treino, Diário Tático e motion consistente.
+- Pareamento dinâmico por código de 6 dígitos ou QR Code, lista de aparelhos autorizados e modo "Continuar somente no celular" na bandeja.
+- Proteção extrema contra perda de dados (PC fechando, servidor encerrando, queda de rede e suspensão de aba no celular) com mini-notificações 16-bit animadas.
+- Novo instalador nativo 16-bit com detecção automática de instalação, atualização, reparo e downgrade, atalho na área de trabalho com ícone oficial emoldurado, navegador de pastas próprio e desinstalação mantendo dados ou completa.
 
 ## 1.0.1 — 2026-11-28
 
