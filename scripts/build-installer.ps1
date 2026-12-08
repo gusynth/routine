@@ -1,9 +1,7 @@
-param([string]$DotNetRuntimeVersion='10.0.15')
+param([string]$DotNetRuntimeVersion='10.0.2')
 $ErrorActionPreference='Stop'
 function Get-RoutineBuildHash([string]$Path){$stream=[IO.File]::OpenRead($Path);$sha=[Security.Cryptography.SHA256]::Create();try{return ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-','').ToLowerInvariant()}finally{$stream.Dispose();$sha.Dispose()}}
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-Push-Location $root
-try { & node scripts/build-installer-web.cjs; if($LASTEXITCODE -ne 0){throw 'Falha ao preparar interface web do instalador.'} } finally { Pop-Location }
 $version=(Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw|ConvertFrom-Json).version
 $buildRoot=Join-Path $root ('artifacts\installer-build\'+[Guid]::NewGuid().ToString('N'))
 $maintenance=Join-Path $buildRoot 'maintenance'

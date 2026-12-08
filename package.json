@@ -3,6 +3,7 @@
   "version": "1.0.1",
   "private": true,
   "scripts": {
+    "dev": "dotnet run --project desktop/RoutineDesktop.csproj",
     "start": "node server.js",
     "test": "node --test",
     "test:launcher": "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File test/launcher-suite.ps1",

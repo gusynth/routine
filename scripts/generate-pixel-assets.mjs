@@ -1,0 +1,233 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { deflateSync } from "node:zlib";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+/*
+ * Monograma R gótico livre 16x16 (10x12 + contorno 1px preto 8-direções, fundo transparente) —
+ * irmão direto do monograma K do Krono (mesma geometria de esporas, serifa gótica e degradê osso->cinza).
+ */
+const R_ROWS = [
+  "11111111..",
+  ".111..111.",
+  ".111...111",
+  ".111...111",
+  ".111..111.",
+  "11111111..",
+  ".111111...",
+  ".111.111..",
+  ".111..111.",
+  ".111...111",
+  ".111...111",
+  "11111..111",
+];
+
+const SHADE_KEYS = [
+  "S0", "S1", "S2", "S3", "S4", "S5",
+  "S6", "S7", "S8", "S9", "S10", "S11",
+];
+
+const TRAY_R_16 = Array.from({ length: 16 }, (_, y) =>
+  Array.from({ length: 16 }, (_, x) => {
+    const ry = y - 2;
+    const rx = x - 3;
+    if (ry >= 0 && ry < 12 && rx >= 0 && rx < 10 && R_ROWS[ry][rx] === "1") {
+      return "W";
+    }
+    return ".";
+  })
+);
+
+const APP_ICON_16 = Array.from({ length: 16 }, (_, y) =>
+  Array.from({ length: 16 }, (_, x) => {
+    const ry = y - 2;
+    const rx = x - 3;
+    if (ry >= 0 && ry < 12 && rx >= 0 && rx < 10 && R_ROWS[ry][rx] === "1") {
+      return SHADE_KEYS[ry];
+    }
+    return ".";
+  })
+);
+
+const PLAQUE_ICON_16 = Array.from({ length: 16 }, (_, y) =>
+  Array.from({ length: 16 }, (_, x) => {
+    if (y === 0 || y === 15 || x === 0 || x === 15) return "E";
+    const ry = y - 2;
+    const rx = x - 3;
+    if (ry >= 0 && ry < 12 && rx >= 0 && rx < 10 && R_ROWS[ry][rx] === "1") {
+      return SHADE_KEYS[ry];
+    }
+    return "K";
+  })
+);
+
+const PALETTE = {
+  ".": [0, 0, 0, 0],
+  K: [0, 0, 0, 255],
+  V: [5, 5, 5, 255],
+  E: [34, 34, 34, 255],
+  W: [245, 245, 245, 255],
+  G: [52, 211, 116, 255],
+  S0: [245, 245, 245, 255],
+  S1: [236, 236, 236, 255],
+  S2: [224, 224, 224, 255],
+  S3: [208, 208, 208, 255],
+  S4: [190, 190, 190, 255],
+  S5: [172, 172, 172, 255],
+  S6: [154, 154, 154, 255],
+  S7: [148, 148, 148, 255],
+  S8: [136, 136, 136, 255],
+  S9: [124, 124, 124, 255],
+  S10: [112, 112, 112, 255],
+  S11: [100, 100, 100, 255],
+};
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) {
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, data) {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
+  const typeBuf = Buffer.from(type, "ascii");
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
+  return Buffer.concat([len, typeBuf, data, crcBuf]);
+}
+
+function encodePng(width, height, rgba) {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+
+  const raw = Buffer.alloc(height * (1 + width * 4));
+  for (let y = 0; y < height; y++) {
+    const rowStart = y * (1 + width * 4);
+    raw[rowStart] = 0;
+    rgba.copy(raw, rowStart + 1, y * width * 4, (y + 1) * width * 4);
+  }
+
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    pngChunk("IHDR", ihdr),
+    pngChunk("IDAT", deflateSync(raw, { level: 9 })),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+function rasterizeGridPng(grid, size, { outline = false } = {}) {
+  const rgba = Buffer.alloc(size * size * 4);
+  const gSize = grid.length;
+  for (let y = 0; y < size; y++) {
+    const gy = Math.floor((y * gSize) / size);
+    const row = grid[gy];
+    for (let x = 0; x < size; x++) {
+      const gx = Math.floor((x * gSize) / size);
+      let ch = row[gx];
+      if (outline && ch === ".") {
+        let nearFill = false;
+        for (let dy = -1; dy <= 1 && !nearFill; dy++) {
+          for (let dx = -1; dx <= 1 && !nearFill; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            const n = grid[gy + dy]?.[gx + dx];
+            if (n && n !== ".") nearFill = true;
+          }
+        }
+        if (nearFill) ch = "K";
+      }
+      const [r, g, b, a] = PALETTE[ch] ?? PALETTE["."];
+      const offset = (y * size + x) * 4;
+      rgba[offset] = r;
+      rgba[offset + 1] = g;
+      rgba[offset + 2] = b;
+      rgba[offset + 3] = a;
+    }
+  }
+  return encodePng(size, size, rgba);
+}
+
+function encodeIco(pngBuffers) {
+  const header = Buffer.alloc(6);
+  header.writeUInt16LE(0, 0);
+  header.writeUInt16LE(1, 2);
+  header.writeUInt16LE(pngBuffers.length, 4);
+
+  let offset = 6 + pngBuffers.length * 16;
+  const entries = pngBuffers.map(({ size, buf }) => {
+    const entry = Buffer.alloc(16);
+    entry[0] = size >= 256 ? 0 : size;
+    entry[1] = size >= 256 ? 0 : size;
+    entry[2] = 0;
+    entry[3] = 0;
+    entry.writeUInt16LE(1, 4);
+    entry.writeUInt16LE(32, 6);
+    entry.writeUInt32LE(buf.length, 8);
+    entry.writeUInt32LE(offset, 12);
+    offset += buf.length;
+    return entry;
+  });
+
+  return Buffer.concat([header, ...entries, ...pngBuffers.map((p) => p.buf)]);
+}
+
+function buildPixelSvg() {
+  const rects = [];
+  for (let y = 0; y < 12; y++) {
+    const [r, g, b] = PALETTE[SHADE_KEYS[y]];
+    const hex = `#${r.toString(16).padStart(2, "0")}${g.toString(16).padStart(2, "0")}${b.toString(16).padStart(2, "0")}`;
+    for (let x = 0; x < 10; x++) {
+      if (R_ROWS[y][x] === "1") {
+        rects.push(`<rect x="${x + 3}" y="${y + 2}" width="1" height="1" fill="${hex}"/>`);
+      }
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges"><rect width="16" height="16" fill="#000000"/><rect x="0.5" y="0.5" width="15" height="15" fill="none" stroke="#222222"/>${rects.join("")}</svg>\n`;
+}
+
+function writeOut(relPath, buf) {
+  const full = resolve(ROOT, relPath);
+  mkdirSync(dirname(full), { recursive: true });
+  writeFileSync(full, buf);
+}
+
+const icoSizes = [16, 32, 48, 64, 128, 256];
+const appIcoPngs = icoSizes.map((size) => ({
+  size,
+  buf: rasterizeGridPng(APP_ICON_16, size, { outline: true }),
+}));
+const trayIcoPngs = [16, 32].map((size) => ({
+  size,
+  buf: rasterizeGridPng(TRAY_R_16, size, { outline: true }),
+}));
+
+writeOut("assets/routine.ico", encodeIco(appIcoPngs));
+writeOut("assets/routine-tray.ico", encodeIco(trayIcoPngs));
+writeOut("assets/routine.png", rasterizeGridPng(PLAQUE_ICON_16, 256));
+writeOut("assets/tray-light.png", rasterizeGridPng(TRAY_R_16, 64, { outline: true }));
+writeOut("public/brand/apple-touch-icon.png", rasterizeGridPng(PLAQUE_ICON_16, 180));
+writeOut("public/brand/routine-symbol.svg", Buffer.from(buildPixelSvg(), "utf8"));
+
+console.log("Generated Routine 16-bit gothic R assets.");
