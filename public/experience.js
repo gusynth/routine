@@ -185,7 +185,7 @@ function workoutAverageMinutes(workout) {
   );
   if (matches.length) {
     const sum = matches.reduce((acc, h) => acc + Number(h.duration), 0);
-    return Math.max(1, Math.round(sum / matches.length));
+    return Math.max(1, Math.round(sum / matches.length / 60));
   }
   const totalSec = (workout.exercises || []).reduce((acc, e) => {
     const sets = Math.max(1, Number(e.sets) || 1);

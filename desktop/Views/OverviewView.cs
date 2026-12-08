@@ -410,7 +410,7 @@ public sealed class OverviewView : UserControl
                           string.Equals((h.Workout?.Name ?? "").Trim(), targetName, StringComparison.OrdinalIgnoreCase))))
             .ToList();
         if (matches.Count > 0)
-            return Math.Max(1, (int)Math.Round(matches.Average(h => h.Duration)));
+            return Math.Max(1, (int)Math.Round(matches.Average(h => h.Duration) / 60.0));
 
         var totalSec = 0;
         foreach (var e in workout.Exercises)
