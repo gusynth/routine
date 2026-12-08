@@ -1,190 +1,190 @@
 <p align="center">
-  <img src="docs/assets/routine-readme-banner-phosphor.svg" width="100%" alt="Routine — v1.1 Phosphor 16-bit · Seu ritmo. Sua evolução.">
+  <img src="docs/assets/routine-readme-banner-phosphor.svg" width="100%" alt="Routine v1.1 Phosphor 16-bit">
 </p>
 
 <p align="center">
-  <strong>Um espaço 100% seu para treinar, registrar e continuar evoluindo.</strong><br>
-  Feito a partir da minha rotina de calistenia. Compartilhado para fazer parte da sua também.
+  <strong>Um espaço 100% seu pra treinar, anotar o dia e ver sua evolução.</strong><br>
+  Fiz esse app pra organizar minha própria rotina de calistenia, e deixei aberto aqui caso ajude na sua também.
 </p>
 
 <p align="center">
-  <a href="#-05--instalar"><img src="docs/assets/badge-windows-16bit.svg" height="30" alt="Windows x64 · WPF nativo"></a>
+  <a href="#-05--instalar"><img src="docs/assets/badge-windows-16bit.svg" height="30" alt="Windows x64 WPF nativo"></a>
   <a href="#-06--usar-no-celular"><img src="docs/assets/badge-mobile-16bit.svg" height="30" alt="Acesso pelo navegador do celular sem APK"></a>
-  <a href="#-07--seus-registros-ficam-com-você"><img src="docs/assets/badge-native-16bit.svg" height="30" alt="100% local-first"></a>
+  <a href="#-07--seus-dados-são-seus"><img src="docs/assets/badge-native-16bit.svg" height="30" alt="100% local-first"></a>
   <a href="LICENSE"><img src="docs/assets/badge-mit-16bit.svg" height="30" alt="Licença MIT"></a>
 </p>
 
 <p align="center">
-  <code><a href="#-01--o-projeto">01 o projeto</a></code> ·
-  <code><a href="#-02--interface">02 interface</a></code> ·
-  <code><a href="#-03--funcionalidades">03 funcionalidades</a></code> ·
-  <code><a href="#-04--temas-da-suíte">04 temas</a></code> ·
+  <code><a href="#-01--o-que-é">01 o que é</a></code> ·
+  <code><a href="#-02--como-ficou">02 como ficou</a></code> ·
+  <code><a href="#-03--o-que-tem-nele">03 recursos</a></code> ·
+  <code><a href="#-04--temas">04 temas</a></code> ·
   <code><a href="#-05--instalar">05 instalar</a></code> ·
   <code><a href="#-06--usar-no-celular">06 celular</a></code> ·
-  <code><a href="#-08--desenvolvimento">07 dev</a></code>
+  <code><a href="#-08--rodando-local">07 dev</a></code>
 </p>
 
 ---
 
-## `> 01 // o projeto`
+## `> 01 // o que é`
 
-Criei o **Routine** como um projeto pessoal para organizar meus treinos de calistenia, anotar as refeições do dia e acompanhar minha constância em um só lugar — sem nuvem obrigatória, sem assinaturas e sem distrações.
+Criei o **Routine** porque eu queria um lugar simples pra acompanhar meus treinos de calistenia, anotar o que eu como no dia e ver se estou mantendo a constância. Sem conta obrigatória, sem assinatura, sem nuvem de terceiros e sem ficar travando no meio do treino.
 
-Na **v1.1**, o Routine ganhou um aplicativo **100% nativo para Windows (WPF · .NET 10)** em estética **terminal 16-bit (`phosphor`)** e uma experiência mobile renovada (**Pocket Terminal 16-bit**) acessível direto pelo navegador do celular na rede Wi-Fi local. Todos os seus registros ficam salvos no seu PC, em JSON legível e com backups automáticos.
+Na **v1.1**, o Routine virou um app **100% nativo de Windows (WPF / .NET 10)** com visual **terminal 16-bit (`phosphor`)**, e a versão de celular (**Pocket Terminal 16-bit**) foi refeita do zero pra rodar direto no navegador pelo Wi-Fi de casa. Tudo fica salvo no seu PC em JSON simples, com backup automático.
 
 ---
 
-## `> 02 // interface`
+## `> 02 // como ficou`
 
-### Desktop nativo (Windows · WPF)
+### Desktop nativo (Windows / WPF)
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/assets/screenshots/overview-desktop.png" alt="Routine Desktop — Visão Geral 16-bit Phosphor" width="100%">
-      <br><sub><code>01 // visão geral</code> · Hero 16-bit vivo, duração média real e Relicário de Constância</sub>
+      <img src="docs/assets/screenshots/overview-desktop.png" alt="Routine Desktop: Visão Geral 16-bit Phosphor" width="100%">
+      <br><sub><code>01 // visão geral</code> · banner 16-bit animado, média real de tempo e constância</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/assets/screenshots/diary-desktop.png" alt="Routine Desktop — Diário Alimentar Tático" width="100%">
+      <img src="docs/assets/screenshots/diary-desktop.png" alt="Routine Desktop: Diário Alimentar" width="100%">
       <br><sub><code>03 // diário alimentar</code> · faixa de 7 dias, copiar de ontem e metas clicáveis</sub>
     </td>
   </tr>
 </table>
 
-### Pocket Terminal 16-bit (Celular via Wi-Fi local) & Instalador nativo
+### Celular (Wi-Fi local) & Instalador nativo
 
 <table>
   <tr>
     <td width="27%" align="center">
-      <img src="docs/assets/screenshots/mobile-home.png" alt="Routine Mobile — Tela Inicial 16-bit" width="100%">
+      <img src="docs/assets/screenshots/mobile-home.png" alt="Routine Mobile: Tela Inicial 16-bit" width="100%">
       <br><sub><code>mobile // início</code></sub>
     </td>
     <td width="27%" align="center">
-      <img src="docs/assets/screenshots/mobile-diary.png" alt="Routine Mobile — Diário Alimentar Tático" width="100%">
+      <img src="docs/assets/screenshots/mobile-diary.png" alt="Routine Mobile: Diário Alimentar" width="100%">
       <br><sub><code>mobile // diário</code></sub>
     </td>
     <td width="46%" align="center">
-      <img src="docs/assets/screenshots/installer-setup.png" alt="Routine Setup — Instalador Nativo 16-bit" width="100%">
-      <br><sub><code>setup // instalador nativo</code> · atualização, reparo, downgrade e desinstalação segura</sub>
+      <img src="docs/assets/screenshots/installer-setup.png" alt="Routine Setup: Instalador Nativo 16-bit" width="100%">
+      <br><sub><code>setup // instalador nativo</code> · atualiza, repara, faz downgrade e desinstala sem apagar seus dados</sub>
     </td>
   </tr>
 </table>
 
 ---
 
-## `> 03 // funcionalidades`
+## `> 03 // o que tem nele`
 
-| Módulo | O que você encontra |
+| Parte | O que faz |
 | :--- | :--- |
-| **`01` Visão Geral & Hero 16-bit** | Campo pixelado vivo com **10 presets visuais distintos (`01` a `10`)**, toque interativo, sugestão automática do treino do dia e **estimativa de duração real (`~XX min`)** calculada pela média histórica daquele treino. |
-| **`02` Relicário de Constância** | Monograma gótico `R` 16-bit, barra segmentada do ciclo, **heatmap dos últimos 28 dias** e **recompensa progressiva de sequência** (aos **5d, 10d, 21d e 30d** a placa `R` ganha aura pixelada, selo de marco e fanfarra 16-bit). |
-| **`03` Player de Treino + Som 3-2-1** | Exercícios por repetições aguardam confirmação manual; exercícios por tempo têm cronômetro monotônico em `Jersey 15`, barra de **16 segmentos**, alerta âmbar nos últimos **3 segundos**, **apito PCM/Web Audio mixável com sua música**, vibração leve no Android, desfazer e edição pós-treino. |
-| **`04` Diário Alimentar Tático** | Faixa dos últimos 7 dias (`●`/`◐`/`○`), 5 blocos compactos de refeição com `[✓]/[ ]` ao vivo, **copiar de ontem** em 1 toque, metas diárias em chips clicáveis e exportação em Markdown. |
-| **`05` Evolução & Relatórios** | Histórico completo por ciclo, gráfico 16-bit interativo por exercício, acompanhamento opcional de peso e relatórios por dia, 7 dias ou mês prontos para copiar em Markdown. |
-| **`06` PC + Celular (Zero Perda de Dados)** | Pareamento dinâmico por **código de 6 dígitos** ou **QR Code**, modo **"Continuar somente no celular"** na bandeja do Windows e **proteção extrema offline**: mesmo que o PC feche, o servidor encerre e o celular suspenda a aba, treinos, cronômetro e rascunhos ficam preservados localmente e sincronizam automaticamente ao reconectar — sempre avisando com **mini-notificações 16-bit animadas**. |
-| **`07` Command Palette & Atalhos** | `Ctrl+K` para saltar para qualquer aba ou iniciar qualquer treino instantaneamente; `Ctrl+1..7` para navegação direta; `Esc` ou clique fora fecha qualquer modal com motion suave. |
+| **`01` Visão Geral** | Banner pixelado animado que reage ao toque/mouse, sugere o treino do dia sozinho e calcula o tempo médio real (`~16 min`) com base nos treinos que você já fez. |
+| **`02` Constância** | Mostra seu progresso no ciclo, heatmap dos últimos 28 dias e desbloqueia selos e efeitos na placa `R` quando você bate sequências de **5, 10, 21 e 30 dias**. |
+| **`03` Player de Treino** | Exercícios por repetições esperam você confirmar no seu ritmo; exercícios por tempo têm cronômetro 16-bit, barra segmentada, alerta nos últimos 3 segundos, apito que não pausa sua música, vibração no celular e botão de desfazer. |
+| **`04` Diário Alimentar** | Faixa rápida dos últimos 7 dias, 5 refeições com status ao vivo, botão de **copiar de ontem** em 1 toque, metas diárias clicáveis e exportação em Markdown. |
+| **`05` Evolução e Relatórios** | Histórico completo, gráficos por exercício, controle opcional de peso e relatórios por dia, semana ou mês prontos pra copiar. |
+| **`06` PC + Celular sem dor de cabeça** | Conecta digitando um **código de 6 dígitos** ou lendo o **QR Code**. Tem modo **"Continuar somente no celular"** na bandeja do Windows, e mesmo se o PC fechar, o servidor cair e o celular suspender a aba, nada se perde: fica salvo no aparelho e sincroniza sozinho assim que o PC volta (com mini-notificações animadas avisando tudo). |
+| **`07` Atalhos rápidos** | `Ctrl+K` abre a busca pra pular pra qualquer tela ou começar um treino na hora; `Ctrl+1..7` troca de aba; `Esc` ou clicar fora fecha qualquer modal. |
 
-> O plano A/B incluído é um **exemplo editável**. Você pode personalizá-lo livremente ou montar sua própria divisão de treinos.
+> O plano A/B que já vem nele é só um ponto de partida. Você pode editar tudo ou montar sua própria divisão do zero.
 
 ---
 
-## `> 04 // temas da suíte`
+## `> 04 // temas`
 
-O tema padrão do Routine é o **`phosphor`** (azul-abissal + verde-fósforo), acompanhado por mais 6 paletas da suíte — todas testáveis ao vivo em **Ajustes** tanto no PC quanto no celular:
+O padrão é o **`phosphor`**, mas coloquei mais 6 temas da suíte pra trocar na hora em **Ajustes** (funciona tanto no PC quanto no celular):
 
-| Tema | Fundo | Superfície | Destaque | Clima |
+| Tema | Fundo | Superfície | Destaque | Pegada |
 | :--- | :---: | :---: | :---: | :--- |
-| **`phosphor`** *(padrão)* | `#080910` | `#101222` | `#82FB9C` | Monitor CRT fósforo-verde sobre azul-abissal |
-| **`nocturne`** | `#000000` | `#090909` | `#34D374` | Preto absoluto + esmeralda seco |
-| **`tokyo night`** | `#13141C` | `#1F2230` | `#9ECE6A` | Índigo noturno + verde-lima suave |
-| **`matte black`** | `#0A0A0A` | `#171717` | `#E68E0D` | Grafite fosco + âmbar tático |
-| **`osaka jade`** | `#0B1411` | `#16241F` | `#50C878` | Floresta escura + jade |
-| **`gruvbox`** | `#1D2021` | `#2E2C2B` | `#B8BB26` | Terminal retrô quente + oliva |
-| **`vantablack`** | `#000000` | `#060606` | `#D4D4D4` | Monocromático puro de alto contraste |
+| **`phosphor`** *(padrão)* | `#080910` | `#101222` | `#82FB9C` | Monitor CRT verde-fósforo sobre azul escuro |
+| **`nocturne`** | `#000000` | `#090909` | `#34D374` | Preto puro com verde seco |
+| **`tokyo night`** | `#13141C` | `#1F2230` | `#9ECE6A` | Índigo noturno com verde-lima suave |
+| **`matte black`** | `#0A0A0A` | `#171717` | `#E68E0D` | Grafite fosco com âmbar |
+| **`osaka jade`** | `#0B1411` | `#16241F` | `#50C878` | Floresta escura com jade |
+| **`gruvbox`** | `#1D2021` | `#2E2C2B` | `#B8BB26` | Terminal retrô quente com oliva |
+| **`vantablack`** | `#000000` | `#060606` | `#D4D4D4` | Preto e branco de alto contraste |
 
 ---
 
 ## `> 05 // instalar`
 
 <p align="center">
-  <a href="https://github.com/gusynth/routine/releases"><strong>Ver versões e instalador para Windows (x64) →</strong></a>
+  <a href="https://github.com/gusynth/routine/releases"><strong>Baixar instalador para Windows (x64) →</strong></a>
 </p>
 
-1. Na página de **Releases**, baixe o instalador `Routine-<versão>-Setup.exe`.
-2. Execute o instalador nativo 16-bit — ele reconhece automaticamente **instalação nova**, **atualização**, **reparo** ou **downgrade**, oferece opção direta de **atalho na área de trabalho** com o ícone oficial `R`, navegador de pastas integrado e **desinstalação mantendo seus dados** (padrão) ou remoção completa.
-3. Ao concluir, clique em **Abrir Routine**.
+1. Vai na aba de **Releases** e baixa o `Routine-1.1.0-Setup.exe`.
+2. Abre o instalador. Ele já detecta sozinho se é instalação nova, atualização, reparo ou downgrade, deixa escolher o atalho na área de trabalho e tem navegador de pastas próprio.
+3. Terminou, só clicar em **Abrir Routine**.
 
-O pacote Windows é **100% autocontido** (já inclui o executável nativo WPF `.NET 10` e o runtime `Node.js` local — **não precisa instalar `.NET`, `Node.js` nem `WebView2`**).
+O instalador já leva tudo junto (WPF `.NET 10` + `Node.js` local). Você **não precisa instalar `.NET`, `Node.js` nem `WebView2`** por fora.
 
 > [!NOTE]
-> O executável **ainda não possui assinatura digital** (código aberto independente), portanto o Windows SmartScreen pode pedir confirmação na primeira execução. Veja os detalhes de validação e checksums em [docs/INSTALLATION.md](docs/INSTALLATION.md).
+> Como é um projeto pessoal sem certificado pago de assinatura digital, o Windows SmartScreen pode avisar na primeira vez que você abrir. Tem mais detalhes e checksums em [docs/INSTALLATION.md](docs/INSTALLATION.md).
 
 ---
 
 ## `> 06 // usar no celular`
 
-O celular acessa o Routine diretamente pelo navegador na mesma rede Wi-Fi, **sem instalar APK**:
+No celular ele abre direto no navegador pelo Wi-Fi de casa, **sem precisar baixar APK**:
 
-1. Conecte o **PC e o celular na mesma rede Wi-Fi privada**.
-2. No Routine do PC, abra a aba **Celular** e clique em **gerar código + qr de pareamento**.
-3. No celular, escolha o caminho mais rápido:
-   - **Por código (estilo TV/streaming):** abra o endereço curto exibido no PC (salve nos favoritos ou na tela inicial!) e digite o **código de 6 dígitos** da tela do computador.
-   - **Por QR Code:** escaneie o QR exibido ao lado do código.
-4. Confira o código de confirmação no PC e clique em **Autorizar**.
+1. Deixa o **PC e o celular no mesmo Wi-Fi**.
+2. No Routine do PC, abre a aba **Celular** e gera um convite.
+3. No celular, você escolhe o jeito mais fácil:
+   - **Por código:** abre o endereço curto que aparece no PC (vale salvar nos favoritos ou na tela inicial) e digita o **código de 6 dígitos**.
+   - **Por QR Code:** só apontar a câmera pro QR na tela.
+4. Confirma no PC clicando em **Autorizar** e pronto.
 
-Para fechar a janela do computador e treinar apenas pelo telefone, clique em **Continuar somente no celular** — o serviço permanece discreto no ícone da bandeja perto do relógio do Windows.
+Se quiser fechar a janela do PC e ficar treinando só no celular, usa o **Continuar somente no celular** que o Routine fica quietinho na bandeja do Windows.
 
 > [!IMPORTANT]
-> O tráfego local usa HTTP na sua rede doméstica (sem exposição à internet). Use sempre em redes privadas confiáveis e revogue qualquer aparelho quando quiser na aba **Celular**. Veja [SECURITY.md](SECURITY.md).
+> A conexão local usa HTTP dentro da sua rede de casa (não expõe nada pra internet). Use só em Wi-Fi confiável e, se quiser desconectar algum aparelho, dá pra revogar na hora na aba **Celular**. Mais detalhes em [SECURITY.md](SECURITY.md).
 
 ---
 
-## `> 07 // seus registros ficam com você`
+## `> 07 // seus dados são seus`
 
-Todos os seus dados ficam em `%LOCALAPPDATA%\Routine`, totalmente separados da pasta do programa:
+Tudo fica salvo em `%LOCALAPPDATA%\Routine`, totalmente separado dos arquivos do programa:
 
-- **Backups automáticos e manuais:** acessíveis em **Ajustes → Importar / Restaurar**, sempre exibindo prévia antes de substituir qualquer dado e criando um backup de segurança automático antes da restauração.
-- **Desinstalação segura:** remover o aplicativo **mantém seus registros intactos por padrão**. Apagar os dados exige marcação explícita e confirmação dupla.
-- **Relatórios e IA (100% opcional):** o botão **Copiar markdown p/ IA** apenas copia o texto para sua área de transferência. O Routine **nunca envia seus dados automaticamente** para nenhum serviço externo.
+- **Backups automáticos e manuais:** dá pra ver e restaurar em **Ajustes → Importar / Restaurar**, sempre mostrando uma prévia antes e salvando um backup de segurança antes de mexer em qualquer coisa.
+- **Desinstalação segura:** se você desinstalar o app, seus treinos e diários continuam salvos por padrão. Só apaga tudo se você marcar a opção de remoção completa e confirmar duas vezes.
+- **Relatório pra IA (opcional):** o botão de copiar em Markdown só copia o texto pro seu Ctrl+C. O Routine nunca manda seus dados pra fora sozinho.
 
 > [!NOTE]
-> O diário alimentar foi feito para anotações simples do dia a dia e **não substitui acompanhamento de nutricionistas ou profissionais de educação física**.
+> O diário alimentar é só pra anotação pessoal do dia a dia e não substitui nutricionista nem profissional de educação física.
 
 ---
 
-## `> 08 // desenvolvimento`
+## `> 08 // rodando local`
 
-Requer **Windows x64**, **Node.js 22+** e **.NET 10 SDK**.
+Se quiser mexer no código ou compilar você mesmo, vai precisar de **Windows x64**, **Node.js 22+** e **.NET 10 SDK**.
 
 ```sh
-# 1. Instalar dependências e gerar assets compactados (Brotli/Gzip)
+# 1. Instalar dependências e gerar os arquivos compactados (Brotli/Gzip)
 npm ci
 npm run build
 
-# 2. Rodar o app desktop nativo em desenvolvimento
+# 2. Abrir o app desktop em modo dev
 npm run dev
 
-# 3. Rodar todas as suítes de teste (117 testes backend/web + 20 testes do instalador)
+# 3. Rodar os testes (117 testes backend/web + 20 testes do instalador)
 npm test
 npm run test:installer
 
-# 4. Compilar o instalador autocontido em releases/
+# 4. Gerar o instalador completo em releases/
 npm run installer:build
 ```
 
 <details>
-  <summary><strong>Estrutura do repositório</strong></summary>
+  <summary><strong>Onde fica cada coisa no repositório</strong></summary>
 
-| Pasta | Conteúdo |
+| Pasta | O que tem lá |
 | :--- | :--- |
-| `desktop/` | Aplicativo Windows 100% nativo em C# / WPF (`.NET 10`, motor de temas, player e views) |
-| `public/` | Pocket Terminal 16-bit (interface web/mobile + assets Brotli/Gzip + fontes `Jersey 15` e `JetBrains Mono`) |
-| `lib/` | Persistência local, backups versionados, pareamento LAN e guarda de rede |
-| `installer/` | Instalador e desinstalador nativo em WPF + suíte de testes isolados em fixtures |
-| `assets/` | Ícones 16-bit (`routine.ico`, `routine-tray.ico`, `routine.png`) e fontes OFL |
-| `scripts/` | Automação de build estático, geração de assets pixelados e empacotamento do instalador |
-| `test/` | Suíte automatizada com dados descartáveis |
-| `docs/` | Documentação técnica, arquitetura, segurança e assets visuais |
+| `desktop/` | App Windows nativo em C# / WPF (`.NET 10`, temas, player e telas) |
+| `public/` | Interface mobile/web 16-bit + assets Brotli/Gzip + fontes `Jersey 15` e `JetBrains Mono` |
+| `lib/` | Persistência local, backups, pareamento na rede e proteção de rotas |
+| `installer/` | Instalador e desinstalador nativo em WPF + testes isolados |
+| `assets/` | Ícones 16-bit (`routine.ico`, `routine-tray.ico`, `routine.png`) e fontes |
+| `scripts/` | Scripts de build, geração dos ícones pixelados e empacotamento do instalador |
+| `test/` | Suíte de testes automatizados |
+| `docs/` | Documentação técnica, arquitetura, segurança e prints |
 
 </details>
 
@@ -201,5 +201,5 @@ npm run installer:build
 ---
 
 <p align="center">
-  Projeto pessoal de <a href="https://github.com/gusynth">gusynth</a> · Código sob <a href="LICENSE">licença MIT</a>.
+  Feito por <a href="https://github.com/gusynth">gusynth</a> · Licença <a href="LICENSE">MIT</a>
 </p>
