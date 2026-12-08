@@ -51,11 +51,14 @@ const APP_ICON_16 = Array.from({ length: 16 }, (_, y) =>
   })
 );
 
-const PLAQUE_ICON_16 = Array.from({ length: 16 }, (_, y) =>
-  Array.from({ length: 16 }, (_, x) => {
-    if (y === 0 || y === 15 || x === 0 || x === 15) return "E";
-    const ry = y - 2;
-    const rx = x - 3;
+const PLAQUE_ICON_20 = Array.from({ length: 20 }, (_, y) =>
+  Array.from({ length: 20 }, (_, x) => {
+    // Crisp white 1px pixel frame matching Krono's desktop icon
+    if (y === 0 || y === 19 || x === 0 || x === 19) return "F";
+    // Subtle 4 inner corner rivets
+    if ((x === 2 || x === 17) && (y === 2 || y === 17)) return "C";
+    const ry = y - 4;
+    const rx = x - 5;
     if (ry >= 0 && ry < 12 && rx >= 0 && rx < 10 && R_ROWS[ry][rx] === "1") {
       return SHADE_KEYS[ry];
     }
@@ -68,6 +71,8 @@ const PALETTE = {
   K: [0, 0, 0, 255],
   V: [5, 5, 5, 255],
   E: [34, 34, 34, 255],
+  C: [64, 64, 64, 255],
+  F: [232, 232, 232, 255],
   W: [245, 245, 245, 255],
   G: [52, 211, 116, 255],
   S0: [245, 245, 245, 255],
@@ -194,17 +199,24 @@ function encodeIco(pngBuffers) {
 }
 
 function buildPixelSvg() {
-  const rects = [];
+  const rects = [
+    '<rect x="0" y="0" width="20" height="20" fill="#E8E8E8"/>',
+    '<rect x="1" y="1" width="18" height="18" fill="#000000"/>',
+    '<rect x="2" y="2" width="1" height="1" fill="#404040"/>',
+    '<rect x="17" y="2" width="1" height="1" fill="#404040"/>',
+    '<rect x="2" y="17" width="1" height="1" fill="#404040"/>',
+    '<rect x="17" y="17" width="1" height="1" fill="#404040"/>',
+  ];
   for (let y = 0; y < 12; y++) {
     const [r, g, b] = PALETTE[SHADE_KEYS[y]];
     const hex = `#${r.toString(16).padStart(2, "0")}${g.toString(16).padStart(2, "0")}${b.toString(16).padStart(2, "0")}`;
     for (let x = 0; x < 10; x++) {
       if (R_ROWS[y][x] === "1") {
-        rects.push(`<rect x="${x + 3}" y="${y + 2}" width="1" height="1" fill="${hex}"/>`);
+        rects.push(`<rect x="${x + 5}" y="${y + 4}" width="1" height="1" fill="${hex}"/>`);
       }
     }
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges"><rect width="16" height="16" fill="#000000"/><rect x="0.5" y="0.5" width="15" height="15" fill="none" stroke="#222222"/>${rects.join("")}</svg>\n`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" shape-rendering="crispEdges">${rects.join("")}</svg>\n`;
 }
 
 function writeOut(relPath, buf) {
@@ -216,18 +228,20 @@ function writeOut(relPath, buf) {
 const icoSizes = [16, 32, 48, 64, 128, 256];
 const appIcoPngs = icoSizes.map((size) => ({
   size,
-  buf: rasterizeGridPng(APP_ICON_16, size, { outline: true }),
+  buf: rasterizeGridPng(PLAQUE_ICON_20, size),
 }));
 const trayIcoPngs = [16, 32].map((size) => ({
   size,
   buf: rasterizeGridPng(TRAY_R_16, size, { outline: true }),
 }));
 
+const svgBuf = Buffer.from(buildPixelSvg(), "utf8");
 writeOut("assets/routine.ico", encodeIco(appIcoPngs));
 writeOut("assets/routine-tray.ico", encodeIco(trayIcoPngs));
-writeOut("assets/routine.png", rasterizeGridPng(PLAQUE_ICON_16, 256));
+writeOut("assets/routine.png", rasterizeGridPng(PLAQUE_ICON_20, 256));
+writeOut("assets/routine.svg", svgBuf);
 writeOut("assets/tray-light.png", rasterizeGridPng(TRAY_R_16, 64, { outline: true }));
-writeOut("public/brand/apple-touch-icon.png", rasterizeGridPng(PLAQUE_ICON_16, 180));
-writeOut("public/brand/routine-symbol.svg", Buffer.from(buildPixelSvg(), "utf8"));
+writeOut("public/brand/apple-touch-icon.png", rasterizeGridPng(PLAQUE_ICON_20, 180));
+writeOut("public/brand/routine-symbol.svg", svgBuf);
 
-console.log("Generated Routine 16-bit gothic R assets.");
+console.log("Generated Routine 16-bit gothic R assets (Krono-framed).");
