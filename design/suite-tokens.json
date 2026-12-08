@@ -1,0 +1,41 @@
+{
+  "suite": "nocturne-16bit",
+  "variant": "void-and-bone",
+  "inspiration": "omarchy-terminal-16bit",
+  "colors": {
+    "bg": "#000000",
+    "surface": "#050505",
+    "surfaceElevated": "#0A0A0A",
+    "hover": "#101010",
+    "edge": "#222222",
+    "edgeStrong": "#4A4A4A",
+    "text": "#F0F0F0",
+    "secondary": "#A8A8A8",
+    "meta": "#6E6E6E",
+    "accent": "#34D374",
+    "accentSurface": "#081F12",
+    "accentDim": "#14532D",
+    "danger": "#DC2626",
+    "dangerSurface": "#2A0404",
+    "warn": "#E5B95C",
+    "warnSurface": "#221A08",
+    "scrollbarThumb": "#2E2E2E",
+    "scrollbarHover": "#E5E5E5"
+  },
+  "typography": {
+    "display": "Jersey 15",
+    "mono": "JetBrains Mono",
+    "lowercaseHeadings": true
+  },
+  "geometry": {
+    "radius": 0,
+    "borderWidth": 1,
+    "scrollbarWidth": 4,
+    "iconGrid": 12,
+    "maxContentWidth": 960
+  },
+  "motion": {
+    "fastMs": 120,
+    "panelMs": 180
+  }
+}

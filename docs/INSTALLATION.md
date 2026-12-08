@@ -1,5 +1,7 @@
 # Instalação e dados
 
+Instruções da v1.0.0. Funcionalidades futuras ficam no [roadmap](ROADMAP.md); a matriz de verificação está em [QUALITY.md](QUALITY.md).
+
 O build do instalador Windows x64 é `Routine-1.0.0-Setup.exe`. Ele inclui a interface HTML/CSS aprovada em WebView2, o mecanismo de instalação e o desinstalador próprio. Os pacotes oficiais ficam na página de [Releases](https://github.com/gusynth/routine/releases).
 
 ## Situação da validação
@@ -23,6 +25,8 @@ O instalador inclui Node e .NET autocontido e verifica WebView2 antes de abrir a
 
 Execute o instalador da versão desejada. Ele reconhece uma instalação válida existente, mostra a versão instalada e a versão do pacote e mantém a pasta original. Um pacote mais novo oferece **Atualizar Routine**; a mesma versão oferece **Reparar Routine**. Os registros ficam separados e são mantidos.
 
+O app ainda não consulta nem baixa versões automaticamente. Obtenha o pacote nas Releases. Avisos opcionais e atualização guiada são propostas futuras.
+
 Um pacote com numeração inferior pede confirmação adicional antes de substituir o programa. Isso também pode aparecer ao passar dos builds privados 1.3.0 para a primeira edição pública 1.0.0. Exporte um backup antes dessa troca. Feche o Routine e sincronize alterações pendentes no celular antes de atualizar.
 
 ## Seus registros
@@ -44,3 +48,9 @@ O desinstalador mantém os registros por padrão. Apagar também os dados é uma
 ## Desenvolvedores
 
 Veja [DEVELOPMENT.md](DEVELOPMENT.md). O executável em `desktop/dev/` é apenas uma entrada para trabalhar no código desta máquina; não deve ser publicado como alternativa portable.
+
+## Pareamento nos fontes da v1.1
+
+Esta etapa ainda não está no instalador público. Execute os fontes no PC, abra `http://localhost:3000`, entre em **Usar no celular**, gere o convite e escaneie. Dê um nome ao aparelho, compare os seis dígitos e autorize no PC. Para outro aparelho, gere outro convite. O convite vale 5 minutos e a autorização até 30 dias.
+
+Se abrir o PC pelo IP de rede, ele será tratado como um aparelho remoto. Para administrar as autorizações, use localhost no próprio PC. Remova aparelhos pela mesma aba; dados locais do navegador removido não são apagados. O painel nativo antigo orienta a abrir essa interface para novos pareamentos. Não foi gerado instalador nesta etapa.

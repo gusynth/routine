@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="174" height="30" viewBox="0 0 174 30" shape-rendering="crispEdges">
+  <rect width="174" height="30" fill="#0E2819" stroke="#1D5E36" stroke-width="1"/>
+  <rect x="0" y="0" width="4" height="30" fill="#82FB9C"/>
+  <text x="16" y="19" fill="#82FB9C" font-family="ui-monospace, 'JetBrains Mono', Consolas, monospace" font-size="12" font-weight="700">100% local-first</text>
+</svg>

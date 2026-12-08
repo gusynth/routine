@@ -2,6 +2,15 @@
 
 Mudanças entregues a partir da primeira versão pública. Propostas e prioridades futuras estão no [roadmap](docs/ROADMAP.md).
 
+## Em desenvolvimento — v1.1
+
+- Pareamento com convite temporário e confirmação no PC.
+- Lista de aparelhos, expiração de sessões e remoção de acesso.
+- Proteção de APIs, backups e conexão em tempo real; recuperação local preservada ao perder autorização.
+- Fluxo de entrada com estados de espera/erro e controles adaptados ao celular.
+
+Ainda local, sem novo instalador ou publicação. O transporte continua HTTP na rede privada.
+
 ## 1.0.1 — 2026-11-28
 
 - Evita gravações repetidas de dados e preferências.
