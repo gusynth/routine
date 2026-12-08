@@ -272,7 +272,7 @@ function training() {
       ? '<button class="btn primary" onclick="beginAutomaticStep()">Continuar treino automático</button>'
       : `${e.type === "reps" ? '<p class="footnote">Sem cronômetro. Confirme quando terminar.</p>' : ""}${e.type === "time" ? `<button class="btn primary" onclick="startTimer(${Number(e.target)},'exercise')">Iniciar (${esc(e.target)}s) ▷</button>` : ""}<label for="actual">${e.type === "time" ? "Quantos segundos você realizou?" : "Quantas repetições você fez?"}</label><input id="actual" type="number" inputmode="numeric" min="0" max="100000" step="1" value="${esc(s.actual ?? defaultActual(e))}">${/perna/i.test(e.target) ? '<p class="footnote">Registre o resultado por perna, como na meta.</p>' : ""}<button class="btn primary" onclick="completeSet('${s.id}',${s.step})">Concluir série ✓</button>`;
   $("#app").innerHTML =
-    `<div class="session"><div class="session-top"><span>${esc(s.workout.name)}</span><span class="tag">${auto ? "Timers automáticos" : "Manual"}</span></div><div class="session-progress"><span>${s.step} de ${s.steps.length} séries concluídas</span><div class="progress"><i style="width:${(s.step / s.steps.length) * 100}%"></i></div></div><p class="transition-notice" role="status">${esc(transitionMessage())}</p><section class="player" data-phase="${phase}"><div class="player-meta"><span class="phase-label" role="status">${phaseLabel()}${timer?.paused ? " · pausado" : ""}</span><span>${esc(contextStep.e.block)}</span></div><h1>${esc(title)}</h1><p class="player-subtitle">${esc(subtitle)}</p>${!isRest ? circuitRoute(step) : ""}${timer ? '<div class="timer" id="countdown" aria-live="off"></div><div class="timer-ring" aria-hidden="true"><i id="timerProgress"></i></div>' : `<div class="target-display"><strong>${esc(e.target.replace(/\s*reps/gi, ""))}</strong><span>${e.type === "time" ? "segundos" : "repetições · meta"}</span></div>`}<div class="next-exercise"><span>A seguir</span><b>${esc(nextDescription())}</b></div>${controls}${!isRest ? `<p class="rest-explanation">${s.step === s.steps.length - 1 ? "Depois: revisar resultados e salvar o treino." : step.restAfter ? `Depois desta série: ${step.restAfter}s de descanso.` : "Depois: próximo exercício da volta, sem descanso."}</p>` : ""}</section>${!isRest ? previousExerciseReference(e) : ""}${sequenceMarkup(contextStep)}<div class="session-tools">${undoControl()}${s.results.length ? '<button class="btn small" onclick="editSessionResults()">Editar séries concluídas</button>' : ""}<button class="btn small danger" onclick="cancelTraining()">Encerrar treino</button></div>${audioControls()}<label class="check"><input type="checkbox" ${cache.get("show-previous") !== false ? "checked" : ""} onchange="cache.set('show-previous',this.checked);training()">Mostrar referência da última sessão</label></div>`;
+    `<div class="session"><div class="session-top"><span>${esc(s.workout.name)}</span><span class="tag">${auto ? "Timers automáticos" : "Manual"}</span></div><div class="session-progress"><span>${s.step} de ${s.steps.length} séries concluídas</span><div class="progress"><i style="width:${(s.step / s.steps.length) * 100}%"></i></div></div><p class="transition-notice" role="status">${esc(transitionMessage())}</p><section class="player" data-phase="${phase}"><div class="player-meta"><span class="phase-label" role="status">${phaseLabel()}${timer?.paused ? " · pausado" : ""}</span><span>${esc(contextStep.e.block)}</span></div><h1>${esc(title)}</h1><p class="player-subtitle">${esc(subtitle)}</p>${!isRest ? circuitRoute(step) : ""}${timer ? '<div class="clock-stage"><div class="timer" id="countdown" aria-live="off"></div></div><div class="timer-ring" aria-hidden="true"><i id="timerProgress"></i></div><div class="timer-segments" id="timerSegments" aria-hidden="true">' + '<i></i>'.repeat(16) + '</div>' : `<div class="target-display"><strong>${esc(e.target.replace(/\s*reps/gi, ""))}</strong><span>${e.type === "time" ? "segundos" : "repetições · meta"}</span></div>`}<div class="next-exercise"><span>A seguir</span><b>${esc(nextDescription())}</b></div>${controls}${!isRest ? `<p class="rest-explanation">${s.step === s.steps.length - 1 ? "Depois: revisar resultados e salvar o treino." : step.restAfter ? `Depois desta série: ${step.restAfter}s de descanso.` : "Depois: próximo exercício da volta, sem descanso."}</p>` : ""}</section>${!isRest ? previousExerciseReference(e) : ""}${sequenceMarkup(contextStep)}<div class="session-tools">${undoControl()}${s.results.length ? '<button class="btn small" onclick="editSessionResults()">Editar séries concluídas</button>' : ""}<button class="btn small danger" onclick="cancelTraining()">Encerrar treino</button></div>${audioControls()}<label class="check"><input type="checkbox" ${cache.get("show-previous") !== false ? "checked" : ""} onchange="cache.set('show-previous',this.checked);training()">Mostrar referência da última sessão</label></div>`;
   if (timer) paintTimer();
 }
 function beginAutomaticStep() {
@@ -325,9 +325,23 @@ function paintTimer() {
   const remaining = timer.paused
     ? timer.remaining
     : Math.max(0, timer.end - Date.now());
+  const secsLeft = Math.ceil(remaining / 1000);
   $("#countdown").textContent = formatSeconds(remaining / 1000);
-  $("#timerProgress").style.width =
-    Math.min(100, (remaining / timer.total) * 100) + "%";
+  const frac = timer.total > 0 ? Math.max(0, Math.min(1, remaining / timer.total)) : 0;
+  $("#timerProgress").style.width = frac * 100 + "%";
+  const segHost = $("#timerSegments");
+  if (segHost) {
+    const lit = Math.round(frac * 16);
+    const cells = segHost.children;
+    for (let i = 0; i < cells.length; i++)
+      cells[i].classList.toggle("lit", i < lit);
+  }
+  const player = document.querySelector(".player");
+  if (player) {
+    if (!timer.paused && secsLeft > 0 && secsLeft <= 3)
+      player.dataset.alert = "3s";
+    else delete player.dataset.alert;
+  }
 }
 function tick() {
   if (!timer || timer.paused) return;

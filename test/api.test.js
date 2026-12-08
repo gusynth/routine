@@ -31,7 +31,12 @@ test("API persists, rejects stale writes, streams updates and survives restart",
     const sceneBundle = await request("/scene/scene.bundle.js");
     assert.equal(sceneBundle.status, 200);
     assert.match(sceneBundle.headers.get("content-type"), /javascript/);
-    const qr = await request("/api/mobile/qr?ip=192.168.1.50");
+    const invite = await (
+      await request("/api/access/invites", { method: "POST" })
+    ).json();
+    const qr = await request(
+      "/api/mobile/qr?ip=192.168.1.50&invite=" + invite.id,
+    );
     assert.equal(qr.status, 200);
     assert.match(qr.headers.get("content-type"), /image\/png/);
     assert.equal((await request("/api/mobile/qr?ip=127.0.0.1")).status, 400);

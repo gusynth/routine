@@ -8,13 +8,13 @@ const { test } = require("node:test"),
 const { networkGuard } = require("../lib/network-guard"),
   { compressedAssets } = require("../lib/static-assets");
 test("network guard accepts LAN/localhost/tunnels and rejects rebinding or cross-site API requests", () => {
-  function check(host, origin, site, extra = "") {
+  function check(host, origin, site, extra = "", requestPath = "/api/state") {
     let status = 200,
       body,
       continued = false;
     networkGuard(extra)(
       {
-        path: "/api/state",
+        path: requestPath,
         get: (key) => ({ host, origin, "sec-fetch-site": site })[key],
       },
       {
@@ -48,6 +48,16 @@ test("network guard accepts LAN/localhost/tunnels and rejects rebinding or cross
   );
   assert.equal(check("localhost:3000", "null").status, 403);
   assert.equal(check("localhost:3000", undefined, "cross-site").status, 403);
+  assert.equal(
+    check(
+      "localhost:3000",
+      "https://evil.test",
+      "cross-site",
+      "",
+      "/API/ACCESS/INVITES",
+    ).status,
+    403,
+  );
   assert.equal(
     check("localhost:3000", "http://localhost:3000").continued,
     true,

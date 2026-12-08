@@ -142,8 +142,9 @@ let alertVolume = Math.min(
 function setAlertVolume(value) {
   alertVolume = Math.min(1, Math.max(0.2, Number(value) || 0.8));
   cache.set("alert-volume", alertVolume);
-  if ($("#alertVolumeValue"))
-    $("#alertVolumeValue").textContent = Math.round(alertVolume * 100) + "%";
+  const pctText = Math.round(alertVolume * 100) + "%";
+  if ($("#alertVolumeValue")) $("#alertVolumeValue").textContent = pctText;
+  if ($("#alertVolumeBadge")) $("#alertVolumeBadge").textContent = pctText;
 }
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 function captureDiary() {
@@ -183,6 +184,24 @@ function preserveWork() {
   }
 }
 window.addEventListener("pagehide", preserveWork);
+window.addEventListener("beforeunload", preserveWork);
+document.addEventListener("freeze", preserveWork);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    preserveWork();
+    return;
+  }
+  if (!window.RoutineAccess?.locked) {
+    window.reconnectRoutineEvents?.();
+    if (outbox) retryPending();
+  }
+});
+document.addEventListener("resume", () => {
+  if (!window.RoutineAccess?.locked) {
+    window.reconnectRoutineEvents?.();
+    if (outbox) retryPending();
+  }
+});
 document.addEventListener("input", () => {
   if (session) preserveWork();
   if (editing && $("#editorForm")) preserveWork();
@@ -191,6 +210,7 @@ document.addEventListener("input", () => {
 const cycle = () =>
   state.cycles.find((c) => c.id === state.currentCycle) || state.cycles[0];
 function toast(s) {
+  if (window.RoutineAccess?.locked) return;
   $("#toast").textContent = s;
   $("#toast").hidden = false;
   clearTimeout(toast.t);
@@ -219,6 +239,17 @@ function toggleSidebar() {
   cache.set("sidebar-collapsed", cache.get("sidebar-collapsed") !== true);
   applySidebar();
 }
+const PAGE_ORDER = {
+  dashboard: 0,
+  workouts: 1,
+  diary: 2,
+  history: 3,
+  report: 4,
+  mobile: 5,
+  settings: 6,
+  session: 1,
+};
+let lastNavDir = "neutral";
 function nav(p) {
   closeControlPopover();
   if (busy) {
@@ -231,6 +262,9 @@ function nav(p) {
   }
   clearTimeout(diaryAutoTimer);
   preserveWork();
+  const prevIdx = PAGE_ORDER[page] ?? 0;
+  const nextIdx = PAGE_ORDER[p] ?? 0;
+  lastNavDir = nextIdx > prevIdx ? "forward" : nextIdx < prevIdx ? "back" : "neutral";
   page = p;
   editing = null;
   render();
@@ -240,18 +274,22 @@ function heading(k, t, sub, action = "") {
   return `<div class="heading"><div><div class="eyebrow" style="margin-bottom:12px">${k}</div><h1>${t}</h1><p>${sub}</p></div>${action}</div>`;
 }
 const icons = {
-  mobile:
-    '<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 18h4"/>',
-  settings:
-    '<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/>',
-  more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
   dashboard:
-    '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
-  workouts: '<path d="m6 6 12 12M4 9l5-5m6 16 5-5M2 7l5-5m10 20 5-5"/>',
-  diary: '<path d="M8 3v5a3 3 0 0 1-6 0V3m3 0v18m14 0V3c-4 2-6 9 0 10"/>',
-  history: '<path d="M3 3v18h18M7 15l4-5 4 3 6-8"/>',
+    '<rect x="5" y="1" width="2" height="1"/><rect x="3" y="2" width="6" height="1"/><rect x="2" y="3" width="8" height="1"/><rect x="1" y="4" width="10" height="1"/><rect x="2" y="5" width="3" height="6"/><rect x="7" y="5" width="3" height="6"/><rect x="5" y="5" width="2" height="2"/>',
+  workouts:
+    '<rect x="1" y="3" width="2" height="6"/><rect x="3" y="4" width="1" height="4"/><rect x="4" y="5" width="4" height="2"/><rect x="8" y="4" width="1" height="4"/><rect x="9" y="3" width="2" height="6"/>',
+  diary:
+    '<rect x="2" y="1" width="8" height="10"/><rect x="4" y="3" width="4" height="1" fill="var(--bg)"/><rect x="4" y="5" width="4" height="1" fill="var(--bg)"/><rect x="4" y="7" width="3" height="1" fill="var(--bg)"/>',
+  history:
+    '<rect x="1" y="7" width="2" height="4"/><rect x="5" y="4" width="2" height="7"/><rect x="9" y="1" width="2" height="10"/>',
   report:
-    '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zm0 0v6h6M8 13h8m-8 4h5"/>',
+    '<rect x="2" y="1" width="6" height="1"/><rect x="8" y="2" width="1" height="1"/><rect x="2" y="2" width="1" height="9"/><rect x="9" y="3" width="1" height="8"/><rect x="2" y="10" width="8" height="1"/><rect x="4" y="4" width="4" height="1"/><rect x="4" y="6" width="4" height="1"/><rect x="4" y="8" width="3" height="1"/>',
+  mobile:
+    '<rect x="3" y="1" width="6" height="1"/><rect x="3" y="10" width="6" height="1"/><rect x="3" y="2" width="1" height="8"/><rect x="8" y="2" width="1" height="8"/><rect x="5" y="8" width="2" height="1"/>',
+  settings:
+    '<rect x="5" y="1" width="2" height="2"/><rect x="5" y="9" width="2" height="2"/><rect x="1" y="5" width="2" height="2"/><rect x="9" y="5" width="2" height="2"/><rect x="3" y="3" width="6" height="6"/><rect x="5" y="5" width="2" height="2" fill="var(--bg)"/>',
+  more:
+    '<rect x="1" y="5" width="2" height="2"/><rect x="5" y="5" width="2" height="2"/><rect x="9" y="5" width="2" height="2"/>',
 };
 function decorate(root = document) {
   elementsWithin(root, "input,textarea,select").forEach((el) => {
@@ -302,16 +340,13 @@ const observer = new MutationObserver((records) => {
 observeControls();
 function render() {
   const renderStarted = performance.now();
-  if (page !== "mobile") mobileRequest?.abort();
+  if (page !== "mobile") window.stopMobileAccess?.();
   clearTimeout(homeDayTimer);
   disposeHomeScenes();
   applySidebar();
   applyExperience();
   document.body.classList.toggle("training-view", page === "session");
   today = date();
-  $("#app").classList.remove("page-enter");
-  void $("#app").offsetWidth;
-  $("#app").classList.add("page-enter");
   $("#nav").innerHTML = [
     ["dashboard", "◫", "Visão geral"],
     ["workouts", "⌁", "Meus treinos"],
@@ -324,7 +359,7 @@ function render() {
   ]
     .map(
       ([p, i, n]) =>
-        `<button title="${n}" aria-label="${n}" class="${page === p || (p === "more" && ["settings", "report", "mobile"].includes(page)) || (page === "session" && p === "workouts") ? "active" : ""}" onclick="${p === "more" ? "moreMenu()" : `nav('${p}')`}"><b aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">${icons[p]}</svg></b><span class="nav-label-full">${n}</span><span class="nav-label-short" aria-hidden="true">${{ dashboard: "Início", workouts: "Treinos", diary: "Diário", history: "Evolução", report: "Relatório", mobile: "Celular", settings: "Ajustes", more: "Mais" }[p]}</span></button>`,
+        `<button title="${n}" aria-label="${n}" class="${page === p || (p === "more" && ["history", "settings", "report", "mobile"].includes(page)) || (page === "session" && p === "workouts") ? "active" : ""}" onclick="${p === "more" ? "moreMenu()" : `nav('${p}')`}"><b aria-hidden="true"><svg viewBox="0 0 12 12" fill="currentColor" shape-rendering="crispEdges">${icons[p]}</svg></b><span class="nav-label-full">${n}</span><span class="nav-label-short" aria-hidden="true">${{ dashboard: "Início", workouts: "Treinos", diary: "Diário", history: "Evolução", report: "Relatório", mobile: "Celular", settings: "Ajustes", more: "Mais" }[p]}</span></button>`,
     )
     .join("");
   $("#nav")
@@ -343,8 +378,33 @@ function render() {
   if (page === "settings") settings();
   if (page === "mobile") mobileAccess();
   if (page === "session") training();
+  triggerPocketKinetic();
   updateSyncStatus();
   window.RoutineDiagnostics?.paint(page, performance.now() - renderStarted);
+}
+function triggerPocketKinetic() {
+  const app = $("#app");
+  if (!app) return;
+  app.dataset.navDir = lastNavDir;
+  app.classList.remove("page-enter");
+  void app.offsetWidth;
+  app.classList.add("page-enter");
+  if (document.body.classList.contains("quiet-motion")) return;
+  const items = app.querySelectorAll(
+    ".training-hero, .cycle-panel, .daily-lanes > button, .workout-library-card, .meal-card, .card, .audio-settings, .diary-calendar",
+  );
+  items.forEach((el, idx) => {
+    el.style.setProperty("--stagger", `${Math.min(idx, 6) * 40}ms`);
+    el.classList.remove("kinetic-item");
+    void el.offsetWidth;
+    el.classList.add("kinetic-item");
+  });
+  const activeNav = $("#nav button.active");
+  if (activeNav) {
+    activeNav.classList.remove("dock-pop");
+    void activeNav.offsetWidth;
+    activeNav.classList.add("dock-pop");
+  }
 }
 function streak() {
   const days = new Set(state.history.map((h) => h.date));
@@ -357,26 +417,58 @@ function streak() {
   }
   return n;
 }
+let modalCloseTimer = null;
+function modalBackdropClick(event) {
+  const modal = $("#modal");
+  if (!modal || event.target !== modal) return;
+  const rect = modal.getBoundingClientRect();
+  const outside =
+    event.clientX < rect.left ||
+    event.clientX > rect.right ||
+    event.clientY < rect.top ||
+    event.clientY > rect.bottom;
+  if (outside) closeModal();
+}
 function openModal(html) {
+  clearTimeout(modalCloseTimer);
   closeControlPopover();
-  $("#modal").classList.remove("command-dialog");
-  $("#modal").oncancel = null;
-  if ($("#modal").open) $("#modal").close();
-  $("#modal").innerHTML = html;
-  $("#modal").showModal();
-  $("#modal").scrollTop = 0;
-  $("#modal").addEventListener("cancel", modalEscape, { once: true });
+  const modal = $("#modal");
+  modal.classList.remove("command-dialog", "closing");
+  modal.oncancel = null;
+  if (modal.open) modal.close();
+  modal.innerHTML = html;
+  modal.showModal();
+  modal.scrollTop = 0;
+  modal.removeEventListener("click", modalBackdropClick);
+  modal.addEventListener("click", modalBackdropClick);
+  modal.addEventListener("cancel", modalEscape, { once: true });
 }
 function modalEscape(event) {
   event.preventDefault();
   closeModal();
 }
 function closeModal() {
+  clearTimeout(modalCloseTimer);
   closeControlPopover();
   const modal = $("#modal");
-  if (modal.open) RoutineMotion.snapshot(modal, true);
+  if (!modal) return;
   modal.removeEventListener("cancel", modalEscape);
-  modal.close();
+  modal.removeEventListener("click", modalBackdropClick);
+  if (!modal.open) return;
+  const instant =
+    /jsdom/i.test(navigator.userAgent || "") ||
+    document.body.classList.contains("quiet-motion");
+  if (instant) {
+    RoutineMotion.snapshot(modal, true);
+    modal.classList.remove("closing");
+    modal.close();
+    return;
+  }
+  modal.classList.add("closing");
+  modalCloseTimer = setTimeout(() => {
+    modal.classList.remove("closing");
+    if (modal.open) modal.close();
+  }, 135);
 }
 function cycleDialog() {
   openModal(
@@ -461,7 +553,7 @@ async function cancelEditor() {
 }
 function workouts() {
   if (editing) return editor();
-  RoutineMotion.swap($("#app"), paintWorkouts);
+  paintWorkouts();
 }
 function paintWorkouts() {
   $("#app").innerHTML =
@@ -667,30 +759,38 @@ function audio() {
 }
 function beep(long = false) {
   try {
-    audio();
-    const o = audioCtx.createOscillator(),
-      g = audioCtx.createGain();
-    o.connect(g);
-    g.connect(audioCtx.destination);
-    o.frequency.value = long ? 1500 : 1100;
-    o.type = "sine";
-    g.gain.setValueAtTime(0.001, audioCtx.currentTime);
-    g.gain.exponentialRampToValueAtTime(
-      alertVolume,
-      audioCtx.currentTime + 0.015,
-    );
-    g.gain.exponentialRampToValueAtTime(
-      0.001,
-      audioCtx.currentTime + (long ? 1 : 0.15),
-    );
-    o.start();
-    o.stop(audioCtx.currentTime + (long ? 1 : 0.15));
+    const ctx = audio();
+    if (ctx) {
+      const now = ctx.currentTime;
+      const dur = long ? 0.62 : 0.14;
+      const freq = long ? 1500 : 1100;
+      const o1 = ctx.createOscillator(),
+        o2 = ctx.createOscillator(),
+        g1 = ctx.createGain(),
+        g2 = ctx.createGain();
+      o1.type = "sine";
+      o2.type = "triangle";
+      o1.frequency.value = freq;
+      o2.frequency.value = freq * 2;
+      g1.gain.setValueAtTime(0.001, now);
+      g1.gain.exponentialRampToValueAtTime(alertVolume, now + 0.012);
+      g1.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      g2.gain.setValueAtTime(0.001, now);
+      g2.gain.exponentialRampToValueAtTime(alertVolume * 0.24, now + 0.012);
+      g2.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      o1.connect(g1);
+      o2.connect(g2);
+      g1.connect(ctx.destination);
+      g2.connect(ctx.destination);
+      o1.start(now);
+      o2.start(now);
+      o1.stop(now + dur);
+      o2.stop(now + dur);
+    }
   } catch {}
-  if (long) {
-    try {
-      navigator.vibrate?.([300, 100, 300]);
-    } catch {}
-  }
+  try {
+    navigator.vibrate?.(long ? [180, 70, 260] : 40);
+  } catch {}
 }
 async function testSound() {
   const context = audio();
@@ -717,7 +817,8 @@ async function testSound() {
   }
 }
 function audioControls() {
-  return `<details class="audio-settings"><summary>Apito e música</summary><div class="row" style="margin-top:12px"><label for="alertVolume" style="margin:0">Volume do apito</label><output id="alertVolumeValue" for="alertVolume">${Math.round(alertVolume * 100)}%</output></div><input id="alertVolume" aria-label="Volume do apito" type="range" min="0.2" max="1" step="0.05" value="${alertVolume}" oninput="setAlertVolume(this.value)"><button type="button" class="btn" onclick="testSound()">Testar apito ♪</button><p class="footnote">Toque para testar com sua música tocando. Deixe o Routine na tela e a música em segundo plano. O modo de áudio pede mistura com a música quando o navegador oferece suporte. Com tela bloqueada ou navegador em segundo plano, os alertas podem atrasar. No iPhone, confira também o modo silencioso.</p></details>`;
+  const pct = Math.round(alertVolume * 100) + "%";
+  return `<details class="audio-settings"><summary><span class="audio-summary-title">&gt; som do treino · apito</span><span class="audio-summary-badge" id="alertVolumeBadge">${pct}</span></summary><div class="audio-settings-body"><div class="row"><label for="alertVolume" style="margin:0">volume do apito</label><output id="alertVolumeValue" for="alertVolume">${pct}</output></div><input id="alertVolume" aria-label="Volume do apito" type="range" min="0.2" max="1" step="0.05" value="${alertVolume}" oninput="setAlertVolume(this.value)"><button type="button" class="btn primary small" onclick="testSound()">▶ testar apito</button><p class="footnote">Teste com sua música tocando em segundo plano e o Routine aberto na tela.</p></div></details>`;
 }
 async function finishTraining() {
   if (!session || busy || session.step < session.steps.length) return;
@@ -766,6 +867,12 @@ function changeDiaryDate(value) {
   captureDiary();
   mealDate = value || date();
   diary();
+  const entries = document.querySelector(".diary-entries");
+  if (entries && !document.body.classList.contains("quiet-motion")) {
+    entries.classList.remove("kinetic-pulse");
+    void entries.offsetWidth;
+    entries.classList.add("kinetic-pulse");
+  }
 }
 function useRemoteDiary() {
   cache.remove("diary:" + mealDate);
@@ -794,13 +901,14 @@ function diary() {
   diaryDirty = !!saved;
   diaryBase = clone(saved ? saved.base : state.diary[mealDate] || null);
   const d = saved?.entry || state.diary[mealDate] || {};
+  const filledCount = meals.filter((m) => d.meals?.[m]?.trim()).length;
   $("#app").innerHTML =
     heading(
-      "COMIDA DE VERDADE. REGISTRO SIMPLES.",
+      "03 // DIÁRIO TÁTICO",
       "Diário alimentar.",
       "Preencha no seu tempo. O rascunho é salvo automaticamente.",
     ) +
-    `<form id="diaryForm" class="card"><div class="diary-state"><span class="tag">${d.status === "draft" ? "RASCUNHO" : d.meals ? "DIÁRIO SALVO" : "SEU DIA"}</span><span id="diarySaveStatus" class="muted" role="status" aria-live="polite">${esc(saved ? "Recuperado neste dispositivo — salve para sincronizar." : diaryStatus(d))}</span></div><label>Data</label><input id="mealDate" type="date" value="${mealDate}" onchange="changeDiaryDate(this.value)"><div class="formgrid">${meals.map((m, i) => `<div class="meal-card ${d.meals?.[m]?.trim() ? "has-entry" : ""}"><div class="meal-card-head"><label for="meal${i}">${m}</label><span class="meal-status">${d.meals?.[m]?.trim() ? "Preenchido" : "Em aberto"}</span></div><textarea id="meal${i}" placeholder="O que você comeu?">${esc(d.meals?.[m] || "")}</textarea></div>`).join("")}</div><div class="sectionhead" style="margin-top:24px"><h3>Pequenos compromissos</h3><button type="button" class="btn small" onclick="goalDialog()">Personalizar</button></div>${state.goals.map((g) => `<label class="check"><input type="checkbox" data-goal="${g.id}" ${d.checks?.[g.id] ? "checked" : ""}>${esc(g.name)}</label>`).join("")}<div class="diary-savebar"><button type="submit" class="btn" data-status="draft">Salvar rascunho</button><button type="submit" class="btn primary" data-status="complete">Finalizar diário ✓</button><button type="button" id="copyDiaryButton" class="btn" onclick="copyDiaryForGemini()">Copiar relatório para IA ↗</button></div><p class="footnote">O rascunho mantém refeições e metas preenchidas, mesmo com campos vazios. Após salvar, você pode fechar o app e continuar nesta data pelo PC ou celular. O diário finalizado também pode ser editado.</p></form>`;
+    `<form id="diaryForm" class="card"><div class="diary-state"><span class="tag">${d.status === "draft" ? "RASCUNHO" : d.meals ? "FINALIZADO" : "ABERTO"}</span><span id="diaryMealCounter" class="diary-meal-counter">${filledCount}/5 refeições</span><span id="diarySaveStatus" class="muted" role="status" aria-live="polite">${esc(saved ? "Recuperado neste dispositivo — salve para sincronizar." : diaryStatus(d))}</span></div><label class="diary-date-label">Data</label><input id="mealDate" type="date" value="${mealDate}" onchange="changeDiaryDate(this.value)"><div class="formgrid">${meals.map((m, i) => `<div class="meal-card ${d.meals?.[m]?.trim() ? "has-entry" : ""}"><div class="meal-card-head"><label for="meal${i}"><span class="meal-num">${String(i + 1).padStart(2, "0")}</span> ${m}</label><span class="meal-status">${d.meals?.[m]?.trim() ? "[✓]" : "[ ]"}</span></div><textarea id="meal${i}" placeholder="o que você comeu?">${esc(d.meals?.[m] || "")}</textarea></div>`).join("")}</div><div class="sectionhead" style="margin-top:20px"><h3>&gt; pequenos compromissos</h3><button type="button" class="btn small" onclick="goalDialog()">personalizar</button></div><div class="diary-goals-grid">${state.goals.map((g) => `<label class="check"><input type="checkbox" data-goal="${g.id}" ${d.checks?.[g.id] ? "checked" : ""}><span>${esc(g.name)}</span></label>`).join("")}</div><div class="diary-savebar"><button type="submit" class="btn" data-status="draft">salvar rascunho</button><button type="submit" class="btn primary" data-status="complete">✓ finalizar diário</button><button type="button" id="copyDiaryButton" class="btn" onclick="copyDiaryForGemini()">copiar para ia ↗</button></div><p class="footnote">O rascunho mantém refeições e metas salvas automaticamente neste aparelho e no PC.</p></form>`;
   $("#diaryForm").onsubmit = (ev) => {
     ev.preventDefault();
     saveDiary(ev.submitter?.dataset.status || "draft");
@@ -813,8 +921,13 @@ function diary() {
         const filled = ev.target.value.trim().length > 0;
         card.classList.toggle("has-entry", filled);
         card.querySelector(".meal-status").textContent = filled
-          ? "Preenchido"
-          : "Em aberto";
+          ? "[✓]"
+          : "[ ]";
+      }
+      const counter = $("#diaryMealCounter");
+      if (counter) {
+        const count = meals.filter((_, i) => $("#meal" + i)?.value?.trim()).length;
+        counter.textContent = `${count}/5 refeições`;
       }
       captureDiary();
       $("#diarySaveStatus").textContent =
@@ -1098,6 +1211,30 @@ async function refresh() {
   cacheServerState(data);
   return data;
 }
+let accessEvents;
+if (window.RoutineAccess)
+  window.RoutineAccess.onLost = () => {
+    preserveWork();
+    if (timer && !timer.paused) {
+      timer.remaining = Math.max(0, timer.end - Date.now());
+      timer.paused = true;
+      clearInterval(timerInterval);
+      persistSession();
+    }
+    clearTimeout(diaryAutoTimer);
+    clearTimeout(homeDayTimer);
+    clearTimeout(syncRetry);
+    clearTimeout(presenceDelay);
+    clearInterval(presenceTimer);
+    window.stopMobileAccess?.();
+    accessEvents?.close?.();
+    disposeHomeScenes();
+    closeControlPopover();
+    try {
+      Promise.resolve(wake?.release?.()).catch(() => {});
+    } catch {}
+    connected = false;
+  };
 (async () => {
   initSync();
   try {
@@ -1105,6 +1242,7 @@ async function refresh() {
     try {
       d = await refresh();
     } catch (error) {
+      if (window.RoutineAccess?.locked) throw error;
       d = cache.get("last-state");
       if (!d?.state && !outbox?.next) throw error;
       connected = false;
@@ -1128,6 +1266,11 @@ async function refresh() {
       session = recovered.session;
       page = "session";
       toast("Treino recuperado. Continue de onde parou.");
+      RoutineNotify?.push(
+        "treino recuperado · continuando de onde parou",
+        "ok",
+        4500,
+      );
     } else cache.remove("session");
     render();
     if (session) {
@@ -1135,47 +1278,115 @@ async function refresh() {
       restoreTraining(recovered.timer);
       training();
     }
-    const events = new EventSource("/api/events");
-    events.onopen = () => {
-      connected = true;
-      updateSyncStatus();
-      if (outbox) retryPending();
-    };
-    events.onerror = () => {
-      window.RoutineDiagnostics?.record("R-SYNC-001", "sync");
-      connected = false;
-      updateSyncStatus();
-    };
-    events.onmessage = async (ev) => {
-      if (outbox) {
-        await retryPending();
-        return;
-      }
-      if (+ev.data <= revision) return;
-      if (busy) {
-        setTimeout(() => events.onmessage(ev), 350);
-        return;
-      }
+    let reconnectProbeTimer;
+    function connectEvents() {
+      if (window.RoutineAccess?.locked) return;
       try {
-        const d = await refresh();
-        if (d.revision <= revision) return;
-        state = d.state;
-        revision = d.revision;
-        if (
-          !session &&
-          !editing &&
-          !$("#modal").open &&
-          (page !== "diary" || !diaryDirty)
-        )
-          render();
-        else
-          toast(
-            "Dados atualizados em outro dispositivo. Seu formulário foi preservado.",
-          );
+        accessEvents?.close?.();
+      } catch {}
+      const events = (accessEvents = new EventSource("/api/events"));
+      events.onopen = () => {
+        clearTimeout(reconnectProbeTimer);
+        connected = true;
+        serverClosing = false;
+        syncAttempt = 0;
+        updateSyncStatus();
+        if (outbox) retryPending();
+      };
+      events.addEventListener?.("shutdown", () => {
+        preserveWork();
+        serverClosing = true;
+        connected = false;
+        updateSyncStatus();
+        try {
+          events.close();
+        } catch {}
+        scheduleEventReconnect();
+      });
+      events.onerror = () => {
+        if (window.RoutineAccess?.locked) return events.close?.();
+        window.RoutineAccess?.check();
+        window.RoutineDiagnostics?.record("R-SYNC-001", "sync");
+        connected = false;
+        updateSyncStatus();
+        scheduleEventReconnect();
+      };
+      events.onmessage = async (ev) => {
+        if (outbox) {
+          await retryPending();
+          return;
+        }
+        if (+ev.data <= revision) return;
+        if (busy) {
+          setTimeout(() => events.onmessage(ev), 350);
+          return;
+        }
+        try {
+          const d = await refresh();
+          if (d.revision <= revision) return;
+          state = d.state;
+          revision = d.revision;
+          if (
+            !session &&
+            !editing &&
+            !$("#modal").open &&
+            (page !== "diary" || !diaryDirty)
+          )
+            render();
+          else
+            RoutineNotify?.push(
+              "dados atualizados no pc · seu preenchimento foi preservado",
+              "info",
+              4200,
+            );
+        } catch {
+          connected = false;
+          updateSyncStatus();
+        }
+      };
+    }
+    function scheduleEventReconnect() {
+      clearTimeout(reconnectProbeTimer);
+      if (window.RoutineAccess?.locked || document.hidden) return;
+      const delays = [3500, 6500, 12000, 20000];
+      const wait = delays[Math.min(syncAttempt, delays.length - 1)];
+      reconnectProbeTimer = setTimeout(async () => {
+        if (window.RoutineAccess?.locked || document.hidden) return;
+        try {
+          const r = await fetch("/api/health", {
+            cache: "no-store",
+            signal: AbortSignal.timeout(3000),
+          });
+          if (r.ok) {
+            connectEvents();
+            if (outbox) retryPending();
+            return;
+          }
+        } catch {}
+        syncAttempt = Math.min(syncAttempt + 1, delays.length - 1);
+        scheduleEventReconnect();
+      }, wait);
+    }
+    window.reconnectRoutineEvents = async () => {
+      if (window.RoutineAccess?.locked) return;
+      if (accessEvents?.readyState === 1 && connected) return;
+      try {
+        const r = await fetch("/api/health", {
+          cache: "no-store",
+          signal: AbortSignal.timeout(3000),
+        });
+        if (r.ok) {
+          connectEvents();
+          if (outbox) retryPending();
+          return;
+        }
       } catch {
-        toast("Sem conexão. Reconectando…");
+        connected = false;
+        updateSyncStatus();
       }
+      scheduleEventReconnect();
     };
+    connectEvents();
     updateSyncStatus();
     if (outbox && connected) retryPending();
     if (
@@ -1187,6 +1398,7 @@ async function refresh() {
       welcomeRoutine();
     window.RoutineDiagnostics?.ready();
   } catch (e) {
+    if (window.RoutineAccess?.locked) return;
     window.RoutineDiagnostics?.record("R-INIT-001", "startup");
     $("#app").innerHTML =
       '<div class="card">R-INIT-001 · Não foi possível conectar ao servidor. Inicie npm start e recarregue a página.</div>';

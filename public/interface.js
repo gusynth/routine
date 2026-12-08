@@ -1,28 +1,38 @@
 /* Shared controls. Original form fields remain the data source and mobile fallback. */
 const controlViews = new WeakMap();
 let activePopover = null;
-const uiPaths = {
-  search: "M10.5 3a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15M16 16l5 5",
-  undo: "M9 5 4 10l5 5M4 10h9a6 6 0 0 1 0 12",
-  edit: "m15 4 5 5M4 20l5-1L21 7a2 2 0 0 0-5-5L4 14Z",
-  chevron: "m9 5 7 7-7 7",
-  down: "m6 9 6 6 6-6",
-  arrow: "M5 12h14m-6-6 6 6-6 6",
-  back: "M19 12H5m6-6-6 6 6 6",
-  check: "m5 12 4 4L19 6",
-  plus: "M12 5v14M5 12h14",
-  calendar: "M8 3v4m8-4v4M4 10h16M5 5h14a1 1 0 0 1 1 1v14H4V6a1 1 0 0 1 1-1Z",
-  play: "m8 5 11 7-11 7Z",
-  music: "M9 18V5l11-2v13M9 9l11-2M9 18a3 3 0 1 1-3-3m14 1a3 3 0 1 1-3-3",
-  more: "M5 12h.01M12 12h.01M19 12h.01",
+const uiPixelIcons = {
+  search:
+    '<rect x="2" y="1" width="5" height="1"/><rect x="1" y="2" width="1" height="5"/><rect x="7" y="2" width="1" height="5"/><rect x="2" y="7" width="5" height="1"/><rect x="7" y="7" width="2" height="2"/><rect x="9" y="9" width="2" height="2"/>',
+  undo:
+    '<rect x="3" y="4" width="1" height="1"/><rect x="2" y="5" width="7" height="2"/><rect x="3" y="7" width="1" height="1"/><rect x="8" y="6" width="2" height="4"/><rect x="4" y="9" width="5" height="1"/>',
+  edit:
+    '<rect x="8" y="1" width="2" height="2"/><rect x="6" y="3" width="2" height="2"/><rect x="4" y="5" width="2" height="2"/><rect x="2" y="7" width="2" height="2"/><rect x="1" y="9" width="3" height="2"/>',
+  chevron:
+    '<rect x="4" y="2" width="2" height="2"/><rect x="6" y="4" width="2" height="2"/><rect x="8" y="5" width="1" height="2"/><rect x="6" y="6" width="2" height="2"/><rect x="4" y="8" width="2" height="2"/>',
+  down:
+    '<rect x="2" y="4" width="2" height="2"/><rect x="4" y="6" width="4" height="2"/><rect x="8" y="4" width="2" height="2"/><rect x="5" y="8" width="2" height="1"/>',
+  arrow:
+    '<rect x="1" y="5" width="8" height="2"/><rect x="6" y="3" width="2" height="2"/><rect x="8" y="4" width="2" height="4"/><rect x="6" y="7" width="2" height="2"/>',
+  back:
+    '<rect x="3" y="5" width="8" height="2"/><rect x="4" y="3" width="2" height="2"/><rect x="2" y="4" width="2" height="4"/><rect x="4" y="7" width="2" height="2"/>',
+  check:
+    '<rect x="1" y="6" width="2" height="2"/><rect x="3" y="8" width="2" height="2"/><rect x="5" y="6" width="2" height="2"/><rect x="7" y="4" width="2" height="2"/><rect x="9" y="2" width="2" height="2"/>',
+  plus:
+    '<rect x="5" y="1" width="2" height="10"/><rect x="1" y="5" width="10" height="2"/>',
+  calendar:
+    '<rect x="2" y="1" width="2" height="2"/><rect x="8" y="1" width="2" height="2"/><rect x="1" y="3" width="10" height="2"/><rect x="1" y="5" width="1" height="6"/><rect x="10" y="5" width="1" height="6"/><rect x="1" y="10" width="10" height="1"/><rect x="3" y="7" width="2" height="2"/><rect x="7" y="7" width="2" height="2"/>',
+  play:
+    '<rect x="3" y="2" width="2" height="8"/><rect x="5" y="3" width="2" height="6"/><rect x="7" y="4" width="2" height="4"/><rect x="9" y="5" width="1" height="2"/>',
+  music:
+    '<rect x="5" y="2" width="5" height="2"/><rect x="5" y="4" width="1" height="5"/><rect x="9" y="4" width="1" height="4"/><rect x="2" y="8" width="4" height="3"/><rect x="6" y="7" width="4" height="3"/>',
+  more:
+    '<rect x="1" y="5" width="2" height="2"/><rect x="5" y="5" width="2" height="2"/><rect x="9" y="5" width="2" height="2"/>',
 };
 function uiIcon(name) {
-  return `<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${(
-    uiPaths[name] || uiPaths.chevron
-  )
-    .split("|")
-    .map((d) => `<path d="${d}"/>`)
-    .join("")}</svg>`;
+  return `<svg class="ui-icon" viewBox="0 0 12 12" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true">${
+    uiPixelIcons[name] || uiPixelIcons.chevron
+  }</svg>`;
 }
 function openRoutineCommands() {
   if (!state)

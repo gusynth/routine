@@ -27,6 +27,9 @@ const controlFile = path.join(
   ".runtime",
   "server-control.json",
 );
+const access = require("./lib/access").createAccess(
+  path.join(path.dirname(controlFile), "access.json"),
+);
 const backups = createBackups(file);
 const devices = new Map(),
   restorePreviews = new Map();
@@ -46,15 +49,27 @@ function authorizedLocal(req) {
   );
 }
 function enqueue(task, res) {
-  queue = queue.then(task).catch((error) => {
-    console.error(error);
-    if (!res.headersSent)
-      res.status(500).json({
-        error:
-          "Não foi possível salvar no disco. Nenhuma restauração foi concluída.",
-        code: "R-DISK-001",
-      });
-  });
+  queue = queue
+    .then(() => {
+      if (
+        res.req?.access?.deviceId &&
+        !access.sessionActive(res.req.access.deviceId)
+      )
+        return res.status(401).json({
+          error: "O acesso deste aparelho expirou ou foi removido.",
+          code: "R-AUTH-001",
+        });
+      return task();
+    })
+    .catch((error) => {
+      console.error(error);
+      if (!res.headersSent)
+        res.status(500).json({
+          error:
+            "Não foi possível salvar no disco. Nenhuma restauração foi concluída.",
+          code: "R-DISK-001",
+        });
+    });
 }
 async function writeState(next) {
   const payload = { state: next, revision: revision + 1 };
@@ -65,6 +80,10 @@ async function writeState(next) {
   revision = payload.revision;
   for (const client of clients) client.write(`data: ${revision}\n\n`);
   return payload;
+}
+function broadcastAccess() {
+  for (const client of clients)
+    if (!client.accessDeviceId) client.write("event: access\ndata: 1\n\n");
 }
 const shutdownToken = require("node:crypto").randomBytes(32).toString("hex");
 let activeServer,
@@ -88,8 +107,93 @@ app.use("/api", (req, res, next) => {
   res.set("Cache-Control", "no-store");
   next();
 });
+const accessRoute = (handler) => (req, res, next) =>
+  Promise.resolve()
+    .then(() => handler(req, res))
+    .catch((error) => {
+      if (error.status === 429) res.set("Retry-After", "60");
+      res.status(error.status || 500).json({
+        error: error.status
+          ? error.message
+          : "Não foi possível verificar o acesso. Tente novamente.",
+        code: error.code || "R-AUTH-006",
+      });
+    });
+const localOnly = (req, res, next) =>
+  access.localAdmin(req)
+    ? next()
+    : res.status(403).json({
+        error:
+          "Gerencie os aparelhos no Routine aberto neste PC por localhost.",
+        code: "R-AUTH-003",
+      });
+app.get("/api/access/status", (req, res) => res.json(access.authenticate(req)));
+app.post(
+  "/api/access/requests",
+  accessRoute((req, res) => {
+    const created = access.request(req, req.body);
+    broadcastAccess();
+    res.status(201).json(created);
+  }),
+);
+app.get(
+  "/api/access/requests/:id",
+  accessRoute(async (req, res) => {
+    const result = await access.claim(req, req.params.id);
+    if (result.cookie) res.set("Set-Cookie", result.cookie);
+    res.json({
+      status: result.status,
+      ...(result.deviceId ? { deviceId: result.deviceId } : {}),
+    });
+  }),
+);
+app.use("/api", (req, res, next) => {
+  // Health is public, but only loopback receives controller identification.
+  if (req.path === "/health") return next();
+  req.access = access.authenticate(req);
+  if (!req.access.authenticated)
+    return res.status(401).json({
+      error: "Autorize este aparelho pelo QR Code no PC.",
+      code: "R-AUTH-001",
+    });
+  next();
+});
+app.post(
+  "/api/access/invites",
+  localOnly,
+  accessRoute((req, res) => res.status(201).json(access.issueInvite())),
+);
+app.get("/api/access/devices", localOnly, (req, res) =>
+  res.json(access.list()),
+);
+app.post(
+  "/api/access/requests/:id/decision",
+  localOnly,
+  accessRoute((req, res) => {
+    const out = access.decision(req.params.id, req.body?.approve);
+    broadcastAccess();
+    res.json(out);
+  }),
+);
+app.delete(
+  "/api/access/devices/:id",
+  localOnly,
+  accessRoute(async (req, res) => {
+    const out = await access.revoke(req.params.id);
+    broadcastAccess();
+    res.json(out);
+  }),
+);
+app.post(
+  "/api/access/logout",
+  accessRoute(async (req, res) => {
+    res.set("Set-Cookie", await access.logout(req));
+    broadcastAccess();
+    res.json({ ok: true });
+  }),
+);
 app.get("/api/state", (req, res) => res.json({ state, revision }));
-app.get("/api/mobile", (req, res) =>
+app.get("/api/mobile", localOnly, (req, res) =>
   res.json({
     active: true,
     port: req.socket.localPort,
@@ -99,22 +203,34 @@ app.get("/api/mobile", (req, res) =>
     ),
   }),
 );
-app.get("/api/mobile/qr", async (req, res, next) => {
+app.get("/api/mobile/qr", localOnly, async (req, res, next) => {
   if (!mobileUrl(req.query.ip))
     return res.status(400).json({ error: "Endereço de rede inválido" });
   try {
-    res.type("png").send(await mobileQr(req.query.ip, req.socket.localPort));
+    const token = access.inviteToken(req.query.invite);
+    if (!token)
+      return res.status(400).json({
+        error: "Convite expirado. Gere outro QR Code no PC.",
+        code: "R-AUTH-002",
+      });
+    res
+      .type("png")
+      .send(await mobileQr(req.query.ip, req.socket.localPort, token));
   } catch (error) {
     next(error);
   }
 });
 app.get("/api/health", (req, res) =>
-  res.json({
-    app: "routine",
-    projectId,
-    pid: process.pid,
-    version: require("./package.json").version,
-  }),
+  res.json(
+    access.localAdmin(req)
+      ? {
+          app: "routine",
+          projectId,
+          pid: process.pid,
+          version: require("./package.json").version,
+        }
+      : { app: "routine", version: require("./package.json").version },
+  ),
 );
 app.post("/api/presence", (req, res) => {
   const { id, pending, description } = req.body || {};
@@ -125,9 +241,10 @@ app.post("/api/presence", (req, res) => {
   )
     return res.status(400).json({ error: "Presença inválida" });
   pendingDevices();
-  if (devices.size >= 200 && !devices.has(id))
+  const presenceId = req.access.deviceId || id;
+  if (devices.size >= 200 && !devices.has(presenceId))
     return res.status(429).json({ error: "Muitos dispositivos" });
-  devices.set(id, {
+  devices.set(presenceId, {
     seen: Date.now(),
     pending,
     description: [
@@ -189,7 +306,7 @@ app.post("/api/backups/preview", async (req, res) => {
         error: "Feche as prévias antigas e tente novamente em alguns minutos.",
       });
     const token = require("node:crypto").randomBytes(24).toString("hex"),
-      deviceId = req.body?.deviceId;
+      deviceId = req.access.deviceId || req.body?.deviceId;
     restorePreviews.set(token, {
       payload,
       revision,
@@ -235,18 +352,32 @@ app.post("/api/backups/restore", (req, res) => {
     res.json(result);
   }, res);
 });
+function beginShutdown() {
+  if (closing) return false;
+  closing = true;
+  for (const client of clients) {
+    try {
+      client.write("event: shutdown\ndata: closing\n\n");
+    } catch {}
+  }
+  // Finish accepted disk writes before disconnecting devices and releasing the port.
+  queue.finally(() => {
+    for (const client of clients) {
+      try {
+        client.end();
+      } catch {}
+    }
+    activeServer?.close();
+    activeServer?.closeAllConnections?.();
+  });
+  return true;
+}
 app.post("/api/shutdown", (req, res) => {
   if (!authorizedLocal(req))
     return res.status(403).json({ error: "Não autorizado" });
   if (closing) return res.status(409).json({ error: "Encerrando" });
-  closing = true;
   res.json({ closing: true });
-  // Finish accepted disk writes before disconnecting devices and releasing the port.
-  queue.finally(() => {
-    for (const client of clients) client.end();
-    activeServer.close();
-    activeServer.closeAllConnections();
-  });
+  beginShutdown();
 });
 app.get("/api/events", (req, res) => {
   res.set({
@@ -257,19 +388,28 @@ app.get("/api/events", (req, res) => {
   res.flushHeaders();
   res.write(`data: ${revision}\n\n`);
   clients.add(res);
-  const heartbeat = setInterval(() => res.write(": heartbeat\n\n"), 20000);
+  res.accessDeviceId = req.access.deviceId;
+  if (res.accessDeviceId)
+    require("./lib/access").expireStream(res, req.access.expiresAt);
+  const heartbeat = setInterval(() => {
+    if (res.accessDeviceId && !access.sessionActive(res.accessDeviceId))
+      return res.end();
+    res.write(": heartbeat\n\n");
+  }, 20000);
   req.on("close", () => {
     clearInterval(heartbeat);
     clients.delete(res);
   });
 });
+access.onRevoke((id) => {
+  devices.delete(id);
+  for (const client of clients) if (client.accessDeviceId === id) client.end();
+});
 app.post("/api/state", (req, res) => {
   if (closing)
-    return res
-      .status(503)
-      .json({
-        error: "Routine está encerrando. Reabra pelo atalho do aplicativo.",
-      });
+    return res.status(503).json({
+      error: "Routine está encerrando. Reabra pelo atalho do aplicativo.",
+    });
   const task = async () => {
     if (!req.body || !Number.isInteger(req.body.revision))
       return res.status(400).json({ error: "Revisão inválida" });
@@ -312,6 +452,7 @@ app.use((err, req, res, next) =>
   res.status(err.status || 500).json({ error: err.message }),
 );
 async function start() {
+  await access.load();
   try {
     const data = JSON.parse(await fs.readFile(file, "utf8"));
     if (
@@ -354,7 +495,14 @@ async function start() {
     server.on("error", reject);
   });
 }
-if (require.main === module)
+if (require.main === module) {
+  for (const sig of ["SIGINT", "SIGTERM"]) {
+    process.on(sig, () => {
+      if (!activeServer) process.exit(0);
+      beginShutdown();
+      setTimeout(() => process.exit(0), 2500).unref();
+    });
+  }
   start().catch(async (err) => {
     if (err.code === "EADDRINUSE") {
       try {
@@ -379,4 +527,5 @@ if (require.main === module)
     } else console.error(err);
     process.exitCode = 1;
   });
+}
 module.exports = { app, start };

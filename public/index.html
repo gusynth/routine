@@ -6,22 +6,36 @@
       name="viewport"
       content="width=device-width,initial-scale=1,viewport-fit=cover"
     />
-    <meta name="theme-color" content="#090a0c" />
+    <meta name="theme-color" content="#080910" />
     <title>Routine · Seu próximo nível</title>
     <link rel="icon" href="/brand/routine-symbol.svg" type="image/svg+xml" />
     <link rel="alternate icon" href="/favicon.ico?v=official" />
     <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png" />
     <link
       rel="preload"
-      href="/fonts/inter-latin-wght-normal.woff2"
+      href="/fonts/jersey-15.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="/fonts/jetbrains-mono.woff2"
       as="font"
       type="font/woff2"
       crossorigin
     />
     <link rel="stylesheet" href="/routine.css" />
     <link rel="stylesheet" href="/brand-motion.css" />
+    <link rel="stylesheet" href="/pixel-nocturne.css" />
   </head>
-  <body>
+  <body class="access-checking">
+    <section
+      id="accessScreen"
+      class="access-screen"
+      hidden
+      aria-live="polite"
+    ></section>
     <div class="shell">
       <aside id="sidebar" aria-label="Barra lateral">
         <div class="logo">
@@ -49,15 +63,18 @@
             aria-label="Buscar no Routine"
           >
             <svg
-              viewBox="0 0 24 24"
-              width="18"
-              height="18"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.7"
+              viewBox="0 0 12 12"
+              width="16"
+              height="16"
+              fill="currentColor"
+              shape-rendering="crispEdges"
             >
-              <circle cx="10.5" cy="10.5" r="7" />
-              <path d="m16 16 5 5" /></svg
+              <rect x="2" y="1" width="5" height="1" />
+              <rect x="1" y="2" width="1" height="5" />
+              <rect x="7" y="2" width="1" height="5" />
+              <rect x="2" y="7" width="5" height="1" />
+              <rect x="7" y="7" width="2" height="2" />
+              <rect x="9" y="9" width="2" height="2" /></svg
             ><span>Ir para…</span><kbd>Ctrl K</kbd>
           </button>
           <button
@@ -70,15 +87,18 @@
             title="Recolher barra lateral"
           >
             <svg
-              viewBox="0 0 24 24"
-              width="20"
-              height="20"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.7"
+              viewBox="0 0 12 12"
+              width="16"
+              height="16"
+              fill="currentColor"
+              shape-rendering="crispEdges"
             >
-              <rect x="3" y="4" width="18" height="16" rx="4" />
-              <path d="M9 4v16m7-10-2 2 2 2" /></svg
+              <rect x="1" y="2" width="10" height="1" />
+              <rect x="1" y="9" width="10" height="1" />
+              <rect x="1" y="3" width="1" height="6" />
+              <rect x="4" y="3" width="1" height="6" />
+              <rect x="10" y="3" width="1" height="6" />
+              <rect x="7" y="5" width="2" height="2" /></svg
             ><span>Recolher menu</span>
           </button>
         </div>
@@ -105,6 +125,13 @@
               height="23" /></span
           ><span class="eyebrow">Seu espaço de treino</span>
           <div class="top-actions">
+            <span
+              id="topbarSyncDot"
+              class="topbar-sync-dot"
+              data-state="clean"
+              title="Sincronizado"
+              aria-hidden="true"
+            ></span>
             <button
               type="button"
               class="mobile-command"
@@ -112,20 +139,29 @@
               onclick="openRoutineCommands()"
             >
               <svg
-                viewBox="0 0 24 24"
-                width="19"
-                height="19"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.7"
+                viewBox="0 0 12 12"
+                width="18"
+                height="18"
+                fill="currentColor"
+                shape-rendering="crispEdges"
               >
-                <circle cx="10.5" cy="10.5" r="7" />
-                <path d="m16 16 5 5" />
+                <rect x="2" y="1" width="5" height="1" />
+                <rect x="1" y="2" width="1" height="5" />
+                <rect x="7" y="2" width="1" height="5" />
+                <rect x="2" y="7" width="5" height="1" />
+                <rect x="7" y="7" width="2" height="2" />
+                <rect x="9" y="9" width="2" height="2" />
               </svg>
             </button>
             <span class="pill" id="dateLabel"></span>
           </div>
         </header>
+        <div
+          id="notifyStack"
+          class="notify-stack"
+          aria-live="polite"
+          aria-atomic="false"
+        ></div>
         <div id="syncPanel" class="sync-panel">
           <span id="syncStatus" role="status">Conectando ao PC…</span
           ><button
@@ -142,17 +178,6 @@
     </div>
     <dialog id="modal" aria-label="Painel do Routine"></dialog>
     <div id="toast" class="toast" hidden role="status"></div>
-    <script src="/diagnostics.js"></script>
-    <script src="/motion.js"></script>
-    <script src="/interface.js"></script>
-    <script src="/training.js"></script>
-    <script src="/sync.js"></script>
-    <script src="/backups.js"></script>
-    <script src="/diary-tools.js"></script>
-    <script src="/insights.js"></script>
-    <script src="/experience.js"></script>
-    <script src="/mobile-access.js"></script>
-    <script src="/app.js"></script>
-    <script src="/brand-motion.js"></script>
+    <script src="/access.js"></script>
   </body>
 </html>

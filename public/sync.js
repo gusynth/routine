@@ -3,9 +3,109 @@ let outbox = null,
   connected = true,
   syncConflict = null,
   syncRetry,
+  syncAttempt = 0,
+  wasDisconnected = false,
+  serverClosing = false,
   presenceTimer,
   presenceDelay;
 let deviceId;
+
+// Compact 16-bit animated mini-notification stack (top of viewport, below topbar)
+const RoutineNotify = (() => {
+  const persistent = new Map();
+  const timers = new Map();
+  const stack = () => document.querySelector("#notifyStack");
+  const quiet = () => document.body.classList.contains("quiet-motion");
+
+  function removeEl(el) {
+    if (!el || !el.isConnected) return;
+    if (quiet()) {
+      el.remove();
+      return;
+    }
+    el.classList.add("notify-leave");
+    const done = () => el.remove();
+    el.addEventListener("animationend", done, { once: true });
+    setTimeout(done, 240);
+  }
+
+  function build(kind, text, opts = {}) {
+    const item = document.createElement("div");
+    item.className = `notify-pill notify-${kind}`;
+    item.setAttribute("role", kind === "danger" ? "alert" : "status");
+    const dot = document.createElement("span");
+    dot.className = "notify-dot";
+    dot.setAttribute("aria-hidden", "true");
+    const msg = document.createElement("span");
+    msg.className = "notify-text";
+    msg.textContent = text;
+    item.append(dot, msg);
+    if (opts.actionLabel && typeof opts.onAction === "function") {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "notify-action";
+      btn.textContent = opts.actionLabel;
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        opts.onAction();
+      };
+      item.append(btn);
+    }
+    if (!opts.persistent) {
+      item.classList.add("notify-dismissible");
+      item.onclick = () => removeEl(item);
+    }
+    return item;
+  }
+
+  return {
+    push(text, kind = "info", duration = 4200, opts = {}) {
+      if (window.RoutineAccess?.locked) return;
+      const host = stack();
+      if (!host) return;
+      // Keep stack compact (max 2 transient pills at once)
+      const transients = [...host.querySelectorAll(".notify-pill:not([data-key])")];
+      while (transients.length >= 2) removeEl(transients.shift());
+      const el = build(kind, text, opts);
+      host.append(el);
+      if (duration > 0) {
+        setTimeout(() => removeEl(el), duration);
+      }
+    },
+    setPersistent(key, text, kind = "warn", opts = {}) {
+      if (window.RoutineAccess?.locked) return;
+      const host = stack();
+      if (!host) return;
+      const existing = persistent.get(key);
+      if (existing && existing.isConnected) {
+        const msg = existing.querySelector(".notify-text");
+        if (msg && msg.textContent !== text) msg.textContent = text;
+        existing.className = `notify-pill notify-${kind}`;
+        return;
+      }
+      const el = build(kind, text, { ...opts, persistent: true });
+      el.dataset.key = key;
+      persistent.set(key, el);
+      host.prepend(el);
+    },
+    clearPersistent(key) {
+      const el = persistent.get(key);
+      persistent.delete(key);
+      clearTimeout(timers.get(key));
+      timers.delete(key);
+      if (el) removeEl(el);
+    },
+    clearAll() {
+      for (const [k, el] of persistent) {
+        persistent.delete(k);
+        el?.remove();
+      }
+      const host = stack();
+      if (host) host.replaceChildren();
+    },
+  };
+})();
+window.RoutineNotify = RoutineNotify;
 function stateChanges(base, next) {
   const changes = [];
   for (const key of ["profile", "goals", "currentCycle", "favorites"]) {
@@ -121,11 +221,59 @@ function updateSyncStatus() {
     nextState = clean ? "clean" : "pending";
   if (panel && panel.dataset.state !== nextState)
     RoutineMotion.sync(panel, () => (panel.dataset.state = nextState));
+  const dot = $("#topbarSyncDot");
+  if (dot) {
+    dot.dataset.state = !connected
+      ? "offline"
+      : syncConflict
+        ? "conflict"
+        : clean
+          ? busy
+            ? "saving"
+            : "clean"
+          : "pending";
+    dot.title = label;
+  }
   if ($("#syncStatus")) {
     const text = clean ? (busy ? "Salvando…" : "Sincronizado") : label;
     if ($("#syncStatus").textContent !== text)
       $("#syncStatus").textContent = text;
     $("#syncStatus").title = label;
+  }
+  if (!window.RoutineAccess?.locked) {
+    if (!connected) {
+      wasDisconnected = true;
+      const msg = serverClosing
+        ? "pc encerrou o routine · dados protegidos neste aparelho"
+        : outbox
+          ? "sem conexão com o pc · alterações salvas localmente"
+          : "sem conexão com o pc · reconectando automaticamente…";
+      RoutineNotify.setPersistent("connection", msg, "warn", outbox ? {
+        actionLabel: "tentar",
+        onAction: () => retryPending(),
+      } : {});
+    } else if (syncConflict) {
+      RoutineNotify.setPersistent(
+        "connection",
+        "conflito de sincronização · toque para revisar",
+        "danger",
+        { actionLabel: "revisar", onAction: () => showPendingConflict() },
+      );
+    } else if (outbox) {
+      RoutineNotify.setPersistent(
+        "connection",
+        busy ? "sincronizando registros locais com o pc…" : "registros locais aguardando envio ao pc",
+        "info",
+        { actionLabel: "enviar", onAction: () => retryPending() },
+      );
+    } else {
+      RoutineNotify.clearPersistent("connection");
+      if (wasDisconnected) {
+        wasDisconnected = false;
+        serverClosing = false;
+        RoutineNotify.push("✓ reconectado · tudo sincronizado com o pc", "ok", 3800);
+      }
+    }
   }
   if ($("#connection"))
     $("#connection").textContent = connected
@@ -144,10 +292,11 @@ function updateSyncStatus() {
     });
   } catch {}
   clearTimeout(presenceDelay);
-  presenceDelay = setTimeout(reportPresence, 400);
+  if (!window.RoutineAccess?.locked)
+    presenceDelay = setTimeout(reportPresence, 400);
 }
 async function reportPresence() {
-  if (!deviceId || !state) return;
+  if (!deviceId || !state || window.RoutineAccess?.locked) return;
   try {
     await fetch("/api/presence", {
       method: "POST",
@@ -177,12 +326,23 @@ function cacheServerState(data) {
 }
 function retryLater() {
   clearTimeout(syncRetry);
+  if (window.RoutineAccess?.locked) return;
   syncRetry = setTimeout(() => retryPending(), 30000);
 }
 async function saveState(next) {
   if (busy) {
-    toast("Aguarde o salvamento em andamento.");
-    return false;
+    // Never drop a save while another request is in flight (e.g. hanging on dead PC).
+    const base = outbox?.base ? clone(outbox.base) : clone(state);
+    const pending = {
+      base,
+      next: clone(next),
+      createdAt: outbox?.createdAt || new Date().toISOString(),
+    };
+    if (!cache.set("outbox", pending)) return false;
+    outbox = pending;
+    state = clone(next);
+    updateSyncStatus();
+    return true;
   }
   if (outbox) {
     const pending = { ...outbox, next: clone(next) };
@@ -205,6 +365,11 @@ async function saveState(next) {
         body: JSON.stringify({ state: next, revision }),
         signal: AbortSignal.timeout(10000),
       });
+      if (response.status === 401) throw Error("Acesso expirado");
+      if (response.status === 503) {
+        serverClosing = true;
+        throw Error("Servidor encerrando");
+      }
       // Fetch can resolve after headers and still lose the response body when
       // mobile connectivity drops. Until the body is decoded, the save has not
       // been acknowledged and must keep the same replay/recovery guarantee.
@@ -224,6 +389,8 @@ async function saveState(next) {
       return true;
     }
     connected = true;
+    syncAttempt = 0;
+    serverClosing = false;
     if (!response.ok) {
       if (response.status === 409) {
         state = data.state;
@@ -244,10 +411,11 @@ async function saveState(next) {
   } finally {
     busy = false;
     updateSyncStatus();
+    if (outbox && connected) retryPending();
   }
 }
 async function retryPending() {
-  if (busy || !outbox) return;
+  if (busy || !outbox || window.RoutineAccess?.locked) return;
   busy = true;
   updateSyncStatus();
   try {
@@ -278,6 +446,7 @@ async function retryPending() {
         body: JSON.stringify({ state: merged, revision: remote.revision }),
         signal: AbortSignal.timeout(10000),
       });
+      if (response.status === 401) return;
       if (response.status === 409) continue;
       const data = await response.json();
       if (!response.ok) {
@@ -302,11 +471,13 @@ async function retryPending() {
       cache.remove("outbox");
       break;
     }
-    if (outbox) retryLater();
-    else {
-      clearTimeout(syncRetry);
-      if (!session && !editing && !diaryDirty && !$("#modal").open) render();
-    }
+      if (outbox) retryLater();
+      else {
+        clearTimeout(syncRetry);
+        syncAttempt = 0;
+        serverClosing = false;
+        if (!session && !editing && !diaryDirty && !$("#modal").open) render();
+      }
   } catch {
     connected = false;
     retryLater();
@@ -392,7 +563,16 @@ async function resolvePending(choice) {
     updateSyncStatus();
   }
 }
-window.addEventListener("online", () => retryPending());
+window.addEventListener("online", () => {
+  syncAttempt = 0;
+  if (outbox) retryPending();
+  else window.reconnectRoutineEvents?.();
+});
+window.addEventListener("offline", () => {
+  preserveWork?.();
+  connected = false;
+  updateSyncStatus();
+});
 window.addEventListener("pagehide", () => {
   clearTimeout(syncRetry);
   clearTimeout(presenceDelay);
@@ -400,9 +580,11 @@ window.addEventListener("pagehide", () => {
   reportPresence();
 });
 window.addEventListener("pageshow", () => {
-  if (deviceId) {
+  if (deviceId && !window.RoutineAccess?.locked) {
     clearInterval(presenceTimer);
     presenceTimer = setInterval(reportPresence, 20000);
+    syncAttempt = 0;
     if (outbox) retryPending();
+    window.reconnectRoutineEvents?.();
   }
 });

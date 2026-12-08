@@ -188,7 +188,7 @@
     el.style.height = start + "px";
     const animation = el.animate(
       [{ height: start + "px" }, { height: end + "px" }],
-      { duration: 440, easing: ease, fill: "forwards" },
+      { duration: 260, easing: ease, fill: "forwards" },
     );
     const state = { expanded, animation };
     disclosures.set(el, state);

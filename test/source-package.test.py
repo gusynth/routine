@@ -31,6 +31,8 @@ class PublicPackage(unittest.TestCase):
                     self.assertEqual(hashlib.sha256(archive.read(prefix + name)).hexdigest(), digest, name)
                 self.assertIn(prefix + 'LICENSE', names)
                 self.assertIn(prefix + 'public/motion.js', names)
+                self.assertIn(prefix + 'public/access.js', names)
+                self.assertIn(prefix + 'lib/access.js', names)
                 self.assertIn(prefix + 'desktop/RoutineDesktop.csproj', names)
                 self.assertIn(prefix + 'desktop/controller/launcher.ps1', names)
                 self.assertIn(prefix + 'installer/Routine.Setup.csproj', names)

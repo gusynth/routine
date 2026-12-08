@@ -54,3 +54,18 @@ test("network discovery prefers physical adapters, excludes public/loopback and 
     networks[0].url,
   );
 });
+
+test("pairing QR keeps its temporary secret in the fragment, not the HTTP path or query", async () => {
+  const token = "a".repeat(43);
+  const url = mobileUrl("192.168.1.50", 4123, token);
+  assert.equal(new URL(url).hash, "#pair=" + token);
+  assert.equal(new URL(url).pathname, "/");
+  assert.equal(new URL(url).search, "");
+  const png = PNG.sync.read(await mobileQr("192.168.1.50", 4123, token));
+  assert.equal(
+    jsQR(new Uint8ClampedArray(png.data), png.width, png.height).data,
+    url,
+  );
+  for (const invalid of ["", "x", "a".repeat(44), "<".repeat(43), [token]])
+    assert.equal(mobileUrl("192.168.1.50", 4123, invalid), null);
+});

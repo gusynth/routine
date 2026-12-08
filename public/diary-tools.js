@@ -22,11 +22,64 @@ function shiftDiaryDay(offset) {
   d.setDate(d.getDate() + offset);
   changeDiaryDate(date(d));
 }
+function copyYesterdayDiary() {
+  const prev = new Date(mealDate + "T12:00:00");
+  prev.setDate(prev.getDate() - 1);
+  const prevKey = date(prev);
+  const source = state.diary[prevKey];
+  if (!source?.meals || !Object.values(source.meals).some((v) => v?.trim())) {
+    return toast("Nenhuma refeição salva no dia anterior.");
+  }
+  let copied = 0;
+  meals.forEach((m, i) => {
+    const field = $("#meal" + i);
+    const val = source.meals[m]?.trim();
+    if (field && val && !field.value.trim()) {
+      field.value = source.meals[m];
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      copied++;
+    }
+  });
+  if (copied > 0) {
+    toast(`${copied} refeição(ões) trazida(s) de ${prevKey.split("-").reverse().join("/")}.`);
+  } else {
+    toast("Os campos preenchidos hoje foram mantidos. Use 'trazer de outra data' em uma refeição específica para substituir.");
+  }
+}
+function diaryWeekStripMarkup() {
+  const dayNames = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+  const anchor = new Date(date() + "T12:00:00");
+  const cells = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(anchor);
+    d.setDate(d.getDate() - i);
+    const key = date(d);
+    const entry = state.diary[key];
+    const hasMeals =
+      entry?.meals && Object.values(entry.meals).some((v) => v?.trim());
+    const statusCls =
+      entry?.status === "complete"
+        ? "complete"
+        : hasMeals
+          ? "draft"
+          : "empty";
+    const glyph =
+      statusCls === "complete" ? "●" : statusCls === "draft" ? "◐" : "○";
+    cells.push(
+      `<button type="button" class="diary-day-pill ${key === mealDate ? "active" : ""} status-${statusCls}" onclick="changeDiaryDate('${key}')" aria-label="${key.split("-").reverse().join("/")}"><span class="day-w">${dayNames[d.getDay()]}</span><strong class="day-n">${String(d.getDate()).padStart(2, "0")}</strong><span class="day-g" aria-hidden="true">${glyph}</span></button>`,
+    );
+  }
+  return `<div class="diary-week-strip" aria-label="Últimos 7 dias">${cells.join("")}</div>`;
+}
 function enhanceDiary() {
   const dateField = $("#mealDate");
+  const diaryState = $("#diaryForm .diary-state");
+  if (diaryState) {
+    diaryState.insertAdjacentHTML("afterend", diaryWeekStripMarkup());
+  }
   dateField.insertAdjacentHTML(
     "afterend",
-    `<div class="diary-date-tools"><button type="button" class="btn small" aria-label="Dia anterior" title="Dia anterior" onclick="shiftDiaryDay(-1)">${uiIcon("back")}</button><button type="button" class="btn small" onclick="changeDiaryDate(date())">Hoje</button><button type="button" class="btn small" aria-label="Próximo dia" title="Próximo dia" onclick="shiftDiaryDay(1)">${uiIcon("arrow")}</button></div><details class="sequence-panel"><summary>Dias registrados</summary><div class="diary-date-tools">${
+    `<div class="diary-date-tools"><button type="button" class="btn small" aria-label="Dia anterior" title="Dia anterior" onclick="shiftDiaryDay(-1)">${uiIcon("back")}</button><button type="button" class="btn small" onclick="changeDiaryDate(date())">Hoje</button><button type="button" class="btn small" aria-label="Próximo dia" title="Próximo dia" onclick="shiftDiaryDay(1)">${uiIcon("arrow")}</button></div><button type="button" class="btn small diary-copy-yesterday" onclick="copyYesterdayDiary()">↺ copiar de ontem</button><details class="sequence-panel diary-history-list"><summary>Dias registrados</summary><div class="diary-date-tools">${
       Object.entries(state.diary)
         .sort(([a], [b]) => b.localeCompare(a))
         .slice(0, 31)

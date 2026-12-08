@@ -15,10 +15,11 @@ if($ordered.Count -ne 3 -or $ordered[0].Name -ne 'Wi-Fi' -or $ordered[0].Url -ne
 $tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'desktop/controller/launcher-phone.ps1'),[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'Phone helper syntax failed'}
+if($ast.Extent.Text.Contains('/api/mobile/qr')){throw 'Legacy phone panel must not generate an unpaired QR'}
 $markup=$ast.Find({param($node) $node -is [Management.Automation.Language.StringConstantExpressionAst] -and $node.Value.StartsWith('<Window')},$true)
 [xml]$xml=$markup.Value
 if($xml.DocumentElement.LocalName -ne 'Window'){throw 'Phone XAML is not a Window'}
-foreach($name in @('PhoneQr','PhoneCopy','PhoneNetworks','PhoneRefresh','PhoneClose')){if(-not $xml.SelectSingleNode("//*[@*[local-name()='Name']='$name']")){throw ('Missing control '+$name)}}
+foreach($name in @('PhoneCopy','PhoneNetworks','PhoneRefresh','PhoneClose','PhoneOpenDesktop')){if(-not $xml.SelectSingleNode("//*[@*[local-name()='Name']='$name']")){throw ('Missing control '+$name)}}
 # Validate WPF properties/templates without showing a window or creating a UI handle.
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase
 $component=[Windows.Markup.XamlReader]::Load((New-Object Xml.XmlNodeReader $xml))

@@ -342,7 +342,7 @@ function database() {
     },
   };
 }
-async function client(db, storage = {}) {
+async function client(db, storage = {}, access = null) {
   const errors = [];
   const vc = new VirtualConsole();
   vc.on("jsdomError", (e) => errors.push(e.message));
@@ -353,6 +353,7 @@ async function client(db, storage = {}) {
   });
   const w = dom.window;
   w.localStorage.setItem("routine:welcome-seen", "true");
+  if (access) w.RoutineAccess = access;
   w.structuredClone = structuredClone;
   w.scrollTo = () => {};
   w.confirm = () => true;
@@ -405,6 +406,9 @@ async function client(db, storage = {}) {
   w.EventSource = class {
     constructor() {
       db.clients.push(this);
+    }
+    close() {
+      this.closed = true;
     }
   };
   w.eval(
@@ -1943,7 +1947,7 @@ test("settings tabs keep their shell and controls while replacing only the panel
   assert.equal(c.$(".daily-lanes").parentElement, c.$(".home-layout"));
 });
 
-test("phone access shows local QR/link, handles no network and server failure without losing records", async (t) => {
+test("phone access creates a temporary pairing link, handles no network and failures without losing records", async (t) => {
   const c = await client(database());
   t.after(() => c.close());
   const original = c.w.fetch,
@@ -1952,20 +1956,37 @@ test("phone access shows local QR/link, handles no network and server failure wi
     { name: "Wi-Fi", ip: "192.168.1.50", url: "http://192.168.1.50:4123" },
     { name: "Ethernet", ip: "10.0.0.2", url: "http://10.0.0.2:4123" },
   ];
-  c.w.fetch = async (url, opts) =>
-    url === "/api/mobile"
-      ? { ok: true, json: async () => ({ active: true, networks }) }
-      : original(url, opts);
+  const token = "a".repeat(43);
+  c.w.fetch = async (url, opts) => {
+    if (url === "/api/mobile")
+      return { ok: true, json: async () => ({ active: true, networks }) };
+    if (url === "/api/access/devices")
+      return { ok: true, json: async () => ({ pending: [], devices: [] }) };
+    if (url === "/api/access/invites") {
+      assert.equal(opts.method, "POST");
+      return {
+        ok: true,
+        json: async () => ({
+          id: "invite",
+          token,
+          expiresAt: new Date(Date.now() + 300000).toISOString(),
+        }),
+      };
+    }
+    return original(url, opts);
+  };
   c.w.nav("mobile");
   await settle();
   assert.match(c.$("#phoneConnection").textContent, /Servidor ativo/);
-  assert.equal(c.$("#phoneLink").value, networks[0].url);
+  assert.equal(c.$("#phoneCopy").hidden, true);
+  await c.w.createMobileInvite();
+  assert.equal(c.$("#phoneLink").value, networks[0].url + "/#pair=" + token);
   assert.equal(c.$("#phoneCopy").hidden, false);
   assert.match(c.$("#phoneQr img").getAttribute("src"), /192.168.1.50/);
-  c.$("#phoneNetwork").value = "1";
+  c.$("#phoneNetwork").value = networks[1].ip;
   c.$("#phoneNetwork").onchange();
   await c.w.copyMobileLink();
-  assert.equal(c.w.copied, networks[1].url);
+  assert.equal(c.w.copied, networks[1].url + "/#pair=" + token);
   networks = [];
   await c.w.refreshMobileAccess();
   assert.equal(c.$("#phoneQr").hidden, true);
@@ -2159,4 +2180,155 @@ test("report day details escape meal markup and empty periods stay concise", asy
   await settle();
   assert.match(c.$("#reportDays").textContent, /Nenhum registro/);
   assert.equal(c.$("#reportDays details"), null);
+});
+
+test("access loss keeps unsent diary work, closes streams and pauses a recoverable timer", async (t) => {
+  const access = {
+      locked: false,
+      status: { authenticated: true, local: false },
+    },
+    db = database();
+  const c = await client(db, {}, access);
+  t.after(() => c.close());
+  c.w.nav("diary");
+  c.input("#meal0", "Rascunho fictício ainda não enviado");
+  db.offline = true;
+  await c.w.saveDiary("draft");
+  const outbox = c.w.localStorage.getItem("routine:outbox");
+  c.input("#meal1", "Outra anotação ainda sendo preenchida");
+  access.locked = true;
+  access.onLost();
+  assert.equal(c.w.localStorage.getItem("routine:outbox"), outbox);
+  assert.equal(db.clients[0].closed, true);
+  assert.match(
+    c.w.localStorage.getItem("routine:diary:" + c.w.qa.today),
+    /Rascunho fictício/,
+  );
+  let requests = 0;
+  c.w.fetch = async () => {
+    requests++;
+    throw Error("locked");
+  };
+  c.w.dispatchEvent(new c.w.Event("pageshow"));
+  await c.w.retryPending();
+  await settle();
+  assert.equal(requests, 0, "locked access must not replay pending changes");
+  const trainingAccess = {
+    locked: false,
+    status: { authenticated: true, local: false },
+  };
+  const d = await client(database(), {}, trainingAccess);
+  t.after(() => d.close());
+  d.w.startTraining(d.w.qa.cycle.workouts[0].id, {
+    mode: "auto",
+    transition: 0,
+  });
+  d.w.endTimer(false);
+  trainingAccess.locked = true;
+  trainingAccess.onLost();
+  assert.equal(d.w.qa.timer.paused, true);
+  assert.equal(
+    JSON.parse(d.w.localStorage.getItem("routine:session")).timer.paused,
+    true,
+  );
+  assert.equal(d.db.clients[0].closed, true);
+});
+
+test("pairing management treats names as text, confirms approval and avoids repainting presence-only changes", async (t) => {
+  const c = await client(database());
+  t.after(() => c.close());
+  Object.defineProperty(c.w.document, "hidden", {
+    configurable: true,
+    value: false,
+  });
+  const original = c.w.fetch;
+  const device = {
+    id: "device",
+    name: "<img src=x onerror=alert(1)>",
+    expiresAt: new Date(Date.now() + 100000).toISOString(),
+    lastSeen: "first",
+  };
+  const pending = {
+    id: "pending",
+    name: "Meu celular",
+    code: "123456",
+    expiresAt: device.expiresAt,
+    status: "pending",
+  };
+  let decisions = 0;
+  c.w.fetch = async (url, opts) => {
+    if (url === "/api/mobile")
+      return { ok: true, json: async () => ({ active: true, networks: [] }) };
+    if (url === "/api/access/devices")
+      return {
+        ok: true,
+        json: async () => ({ pending: [pending], devices: [device] }),
+      };
+    if (url.endsWith("/decision")) {
+      decisions++;
+      return { ok: true, json: async () => ({ ok: true }) };
+    }
+    return original(url, opts);
+  };
+  c.w.nav("mobile");
+  await settle();
+  assert.equal(c.$("#phoneDevices img"), null);
+  assert.match(c.$("#phoneDevices").textContent, /<img/);
+  const row = c.$("#phoneDevices .phone-device-row");
+  device.lastSeen = "second";
+  await c.w.refreshMobileDevices();
+  assert.equal(c.$("#phoneDevices .phone-device-row"), row);
+  const promise = c.w.decideMobileRequest(
+    pending,
+    true,
+    c.$("#phonePending button"),
+  );
+  assert.match(c.$("#modal").textContent, /123456/);
+  c.$("#decisionCancel").click();
+  await promise;
+  assert.equal(decisions, 0);
+});
+
+test("an older pairing list response cannot replace a newer request", async (t) => {
+  const c = await client(database());
+  t.after(() => c.close());
+  Object.defineProperty(c.w.document, "hidden", {
+    configurable: true,
+    value: false,
+  });
+  let releaseOld,
+    reads = 0;
+  const original = c.w.fetch;
+  c.w.fetch = async (url, opts) => {
+    if (url === "/api/mobile")
+      return { ok: true, json: async () => ({ active: true, networks: [] }) };
+    if (url === "/api/access/devices") {
+      reads++;
+      if (reads === 1)
+        return new Promise((resolve) => {
+          releaseOld = resolve;
+        });
+      return {
+        ok: true,
+        json: async () => ({
+          pending: [
+            {
+              id: "new",
+              name: "Pedido novo",
+              code: "111111",
+              expiresAt: new Date(Date.now() + 60000).toISOString(),
+            },
+          ],
+          devices: [],
+        }),
+      };
+    }
+    return original(url, opts);
+  };
+  c.w.nav("mobile");
+  await settle();
+  await c.w.refreshMobileDevices();
+  releaseOld({ ok: true, json: async () => ({ pending: [], devices: [] }) });
+  await settle();
+  assert.match(c.$("#phonePending").textContent, /Pedido novo/);
 });
