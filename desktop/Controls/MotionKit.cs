@@ -17,11 +17,19 @@ public static class MotionKit
 {
     private static int _viewportTransitionSeq;
 
+    private static int _subTabTransitionSeq;
+    private static readonly Dictionary<TextBlock, System.Windows.Threading.DispatcherTimer> TypeTimers = [];
+
     /// <summary>
-    /// Transição suave de tela (cross-fade 90ms saída → troca → entrada sincronizada após layout em 220ms + slide 10px).
-    /// Cancela transições anteriores se o usuário trocar de aba rapidamente, sem piscar nem travar.
+    /// Transição Terminal Reveal para Viewport principal:
+    /// cortina CRT revelando o buffer de cima para baixo (~300ms) + acomodação vertical sutil,
+    /// sem flash vazio e sem linha piscando no topo.
     /// </summary>
-    public static void TransitionViewport(ContentControl viewport, UIElement nextContent, bool reducedMotion)
+    public static void TransitionViewport(
+        ContentControl viewport,
+        UIElement nextContent,
+        bool reducedMotion,
+        int direction = 0)
     {
         var token = ++_viewportTransitionSeq;
 
@@ -29,46 +37,146 @@ public static class MotionKit
         {
             viewport.BeginAnimation(UIElement.OpacityProperty, null);
             viewport.Opacity = 1;
+            nextContent.Clip = null;
             viewport.Content = nextContent;
             return;
         }
 
-        void MountAndEnter()
+        var fromY = direction < 0 ? -6.0 : 6.0;
+        var tt = new TranslateTransform(0, fromY);
+        nextContent.RenderTransform = tt;
+        nextContent.Clip = new RectangleGeometry(new Rect(0, 0, 2000, 1));
+        viewport.Content = nextContent;
+        viewport.BeginAnimation(UIElement.OpacityProperty, null);
+        viewport.Opacity = 1;
+
+        viewport.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
         {
             if (token != _viewportTransitionSeq) return;
 
-            var tt = new TranslateTransform(0, 10);
-            nextContent.RenderTransform = tt;
-            nextContent.Opacity = 0;
-            viewport.Content = nextContent;
-            viewport.BeginAnimation(UIElement.OpacityProperty, null);
-            viewport.Opacity = 1;
+            var w = Math.Max(viewport.ActualWidth, nextContent is FrameworkElement fe ? fe.ActualWidth : 0);
+            var h = Math.Max(viewport.ActualHeight, nextContent is FrameworkElement fe2 ? fe2.ActualHeight : 0);
+            if (w < 320) w = 960;
+            if (h < 240) h = 720;
 
-            // Dispara somente após WPF concluir a medição/layout da nova tela (evita saltos no frame 0)
-            viewport.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
-            {
-                if (token != _viewportTransitionSeq) return;
-                var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-                nextContent.BeginAnimation(UIElement.OpacityProperty,
-                    new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
-                tt.BeginAnimation(TranslateTransform.YProperty,
-                    new DoubleAnimation(10, 0, TimeSpan.FromMilliseconds(240)) { EasingFunction = ease });
-            });
-        }
+            var clipRect = new RectangleGeometry(new Rect(0, 0, w + 24, Math.Max(12, h * 0.08)));
+            nextContent.Clip = clipRect;
 
-        if (viewport.Content is UIElement current)
-        {
-            var fadeOut = new DoubleAnimation(current.Opacity, 0, TimeSpan.FromMilliseconds(90))
+            var ease = new QuinticEase { EasingMode = EasingMode.EaseOut };
+            var rectAnim = new RectAnimation(
+                new Rect(0, 0, w + 24, Math.Max(12, h * 0.08)),
+                new Rect(0, 0, w + 24, h + 24),
+                TimeSpan.FromMilliseconds(300))
             {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+                EasingFunction = ease
             };
-            fadeOut.Completed += (_, _) => MountAndEnter();
-            current.BeginAnimation(UIElement.OpacityProperty, fadeOut);
-        }
-        else
+            rectAnim.Completed += (_, _) =>
+            {
+                if (token == _viewportTransitionSeq)
+                    nextContent.Clip = null;
+            };
+
+            clipRect.BeginAnimation(RectangleGeometry.RectProperty, rectAnim);
+            tt.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(fromY, 0, TimeSpan.FromMilliseconds(260)) { EasingFunction = ease });
+        });
+    }
+
+    public static void TransitionSubTab(
+        ContentControl host,
+        UIElement nextContent,
+        bool reducedMotion,
+        int direction = 0)
+    {
+        var token = ++_subTabTransitionSeq;
+
+        if (reducedMotion)
         {
-            MountAndEnter();
+            host.BeginAnimation(UIElement.OpacityProperty, null);
+            host.Opacity = 1;
+            nextContent.Clip = null;
+            host.Content = nextContent;
+            return;
         }
+
+        var fromX = direction > 0 ? 12.0 : (direction < 0 ? -12.0 : 0.0);
+        var tt = new TranslateTransform(fromX, 4);
+        nextContent.RenderTransform = tt;
+        nextContent.Clip = new RectangleGeometry(new Rect(0, 0, 2000, 1));
+        host.Content = nextContent;
+        host.BeginAnimation(UIElement.OpacityProperty, null);
+        host.Opacity = 1;
+
+        host.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
+        {
+            if (token != _subTabTransitionSeq) return;
+
+            var w = Math.Max(host.ActualWidth, nextContent is FrameworkElement fe ? fe.ActualWidth : 0);
+            var h = Math.Max(host.ActualHeight, nextContent is FrameworkElement fe2 ? fe2.ActualHeight : 0);
+            if (w < 320) w = 960;
+            if (h < 240) h = 640;
+            var revealH = Math.Min(h, 960);
+
+            var clipRect = new RectangleGeometry(new Rect(0, 0, w + 24, Math.Max(16, revealH * 0.1)));
+            nextContent.Clip = clipRect;
+
+            var ease = new QuinticEase { EasingMode = EasingMode.EaseOut };
+            var rectAnim = new RectAnimation(
+                new Rect(0, 0, w + 24, Math.Max(16, revealH * 0.1)),
+                new Rect(0, 0, w + 24, h + 24),
+                TimeSpan.FromMilliseconds(260))
+            {
+                EasingFunction = ease
+            };
+            rectAnim.Completed += (_, _) =>
+            {
+                if (token == _subTabTransitionSeq)
+                    nextContent.Clip = null;
+            };
+
+            clipRect.BeginAnimation(RectangleGeometry.RectProperty, rectAnim);
+            tt.BeginAnimation(TranslateTransform.XProperty,
+                new DoubleAnimation(fromX, 0, TimeSpan.FromMilliseconds(230)) { EasingFunction = ease });
+            tt.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(4, 0, TimeSpan.FromMilliseconds(230)) { EasingFunction = ease });
+        });
+    }
+
+    public static void AnimateTerminalText(TextBlock target, string fullText, bool reducedMotion)
+    {
+        if (TypeTimers.TryGetValue(target, out var existing))
+        {
+            existing.Stop();
+            TypeTimers.Remove(target);
+        }
+
+        if (reducedMotion || string.IsNullOrEmpty(fullText) || fullText.Length <= 2)
+        {
+            target.Text = fullText;
+            return;
+        }
+
+        var prefixLen = fullText.StartsWith("~/", StringComparison.Ordinal) ? 2 : 0;
+        var current = Math.Min(fullText.Length, prefixLen + 1);
+        target.Text = fullText[..current];
+
+        var timer = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(16)
+        };
+        TypeTimers[target] = timer;
+        timer.Tick += (_, _) =>
+        {
+            current = Math.Min(fullText.Length, current + 2);
+            target.Text = fullText[..current];
+            if (current >= fullText.Length)
+            {
+                timer.Stop();
+                if (TypeTimers.TryGetValue(target, out var cur) && ReferenceEquals(cur, timer))
+                    TypeTimers.Remove(target);
+            }
+        };
+        timer.Start();
     }
 
     public static void AnimateCascade(Panel container, bool reducedMotion)
@@ -134,8 +242,9 @@ public static class MotionKit
         icon.RenderTransform = group;
 
         var isActive = false;
+        var bouncing = false;
 
-        void GlideTo(double toX, int ms = 180)
+        void GlideTo(double toX, int ms = 170)
         {
             if (isReducedMotion())
             {
@@ -150,24 +259,61 @@ public static class MotionKit
             translate.BeginAnimation(TranslateTransform.XProperty, anim);
         }
 
-        void PulseScale()
+        void PlayClickNudgeAndRecenter()
         {
-            if (isReducedMotion()) return;
-            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            var animX = new DoubleAnimation(1.16, 1.0, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease };
-            var animY = new DoubleAnimation(1.16, 1.0, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease };
-            scale.BeginAnimation(ScaleTransform.ScaleXProperty, animX);
-            scale.BeginAnimation(ScaleTransform.ScaleYProperty, animY);
+            if (isReducedMotion())
+            {
+                translate.BeginAnimation(TranslateTransform.XProperty, null);
+                translate.X = 0;
+                return;
+            }
+
+            bouncing = true;
+            var xKeyframes = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(290) };
+            xKeyframes.KeyFrames.Add(new EasingDoubleKeyFrame(
+                5.0,
+                KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(95)),
+                new CubicEase { EasingMode = EasingMode.EaseOut }));
+            xKeyframes.KeyFrames.Add(new EasingDoubleKeyFrame(
+                0.0,
+                KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(290)),
+                new QuinticEase { EasingMode = EasingMode.EaseOut }));
+            xKeyframes.Completed += (_, _) =>
+            {
+                bouncing = false;
+            };
+            translate.BeginAnimation(TranslateTransform.XProperty, xKeyframes);
+
+            var scaleEase = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var scaleX = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(240) };
+            scaleX.KeyFrames.Add(new EasingDoubleKeyFrame(1.08, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(85)), scaleEase));
+            scaleX.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(240)), scaleEase));
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, scaleX);
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, scaleX.Clone());
         }
 
-        button.MouseEnter += (_, _) => GlideTo(isActive ? 3.0 : 3.0, 170);
-        button.MouseLeave += (_, _) => GlideTo(isActive ? 2.0 : 0.0, 200);
-        button.Click += (_, _) => PulseScale();
+        button.MouseEnter += (_, _) =>
+        {
+            if (!bouncing) GlideTo(2.5, 130);
+        };
+        button.MouseLeave += (_, _) =>
+        {
+            if (!bouncing) GlideTo(0.0, 170);
+        };
+        button.Click += (_, _) => PlayClickNudgeAndRecenter();
 
         return active =>
         {
+            var wasActive = isActive;
             isActive = active;
-            GlideTo(active ? 2.0 : 0.0, 200);
+            if (active && !wasActive)
+            {
+                if (!bouncing) PlayClickNudgeAndRecenter();
+            }
+            else if (!bouncing)
+            {
+                GlideTo(0.0, 170);
+            }
         };
     }
 

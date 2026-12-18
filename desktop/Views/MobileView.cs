@@ -97,7 +97,7 @@ public sealed class MobileView : UserControl
             ToastHub.Warn(_api.LastMobileError ?? "não foi possível gerar o convite de pareamento");
             return;
         }
-        _qrBytes = await _api.GetQrImageAsync(_selectedIp, _currentInvite.Id);
+        _qrBytes = await _api.GetQrImageAsync(_selectedIp!, _currentInvite.Id);
         if (_qrBytes is null || _qrBytes.Length == 0)
         {
             ToastHub.Warn(_api.LastMobileError ?? "não foi possível gerar a imagem do qr code");
@@ -131,7 +131,7 @@ public sealed class MobileView : UserControl
         });
 
         var networks = _mobileInfo?.Networks ?? [];
-        if (networks.Count > 0)
+        if (networks.Count > 1)
         {
             var netCombo = new ComboBox
             {
@@ -200,10 +200,10 @@ public sealed class MobileView : UserControl
                 Margin = new Thickness(0, 0, 0, 10)
             });
 
-            var copyShortBtn = UiFactory.CreateButton($"copiar endereço ({shortUrl})", () =>
+            var copyShortBtn = UiFactory.CreateButton("copiar endereço", () =>
             {
                 if (UiFactory.TryCopyToClipboard(shortUrl))
-                    ToastHub.Ok("endereço curto copiado");
+                    ToastHub.Ok("endereço copiado");
                 else
                     ToastHub.Warn("não foi possível acessar a área de transferência");
             });
@@ -274,6 +274,16 @@ public sealed class MobileView : UserControl
             sideBySide.Children.Add(qrCol);
 
             qrSp.Children.Add(sideBySide);
+
+            qrSp.Children.Add(new TextBlock
+            {
+                Text = "dica: no navegador do celular, toque em \"adicionar à tela inicial\" para abrir em tela cheia como app.",
+                Style = UiFactory.StyleOf("SecondaryTextStyle"),
+                FontSize = 11,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                Margin = new Thickness(0, 10, 0, 0)
+            });
         }
 
         root.Children.Add(UiFactory.CreateCard(qrSp, borderBrush: UiFactory.Brush("EdgeStrongBrush"), tacticalCorners: true));
@@ -350,16 +360,45 @@ public sealed class MobileView : UserControl
         {
             foreach (var d in devs)
             {
-                var row = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+                var exp = DateTimeOffset.FromUnixTimeMilliseconds(d.ExpiresAt).LocalDateTime;
+                var row = new Grid();
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-                var exp = DateTimeOffset.FromUnixTimeMilliseconds(d.ExpiresAt).LocalDateTime;
-                row.Children.Add(new TextBlock
+                var ico = Theme.PixelIcons.Create("mobile", 15, UiFactory.Brush("AccentBrush"));
+                var icoBox = new Border
                 {
-                    Text = $"{d.Name}  ·  válido até {exp:dd/MM/yyyy}",
-                    VerticalAlignment = VerticalAlignment.Center
+                    Width = 30,
+                    Height = 30,
+                    Background = UiFactory.Brush("BgBrush"),
+                    BorderBrush = UiFactory.Brush("EdgeStrongBrush"),
+                    BorderThickness = new Thickness(1),
+                    Margin = new Thickness(0, 0, 12, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = ico
+                };
+                Grid.SetColumn(icoBox, 0);
+                row.Children.Add(icoBox);
+
+                var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                info.Children.Add(new TextBlock
+                {
+                    Text = d.Name,
+                    FontWeight = FontWeights.Bold,
+                    FontSize = 13,
+                    Foreground = UiFactory.Brush("TextBrush")
                 });
+                info.Children.Add(new TextBlock
+                {
+                    Text = $"válido até {exp:dd/MM/yyyy}",
+                    Style = UiFactory.StyleOf("SecondaryTextStyle"),
+                    FontSize = 11,
+                    Margin = new Thickness(0, 2, 0, 0)
+                });
+                Grid.SetColumn(info, 1);
+                row.Children.Add(info);
+
                 var revBtn = UiFactory.CreateButton("revogar", () =>
                     _confirm("revogar acesso", $"desconectar '{d.Name}'? seus registros no pc permanecem intactos.", "revogar", async () =>
                     {
@@ -367,10 +406,22 @@ public sealed class MobileView : UserControl
                         ToastHub.Warn($"acesso de '{d.Name}' revogado");
                         await RefreshDevicesOnlyAsync();
                     }, true), "DangerButtonStyle");
-                revBtn.Padding = new Thickness(9, 4, 9, 4);
-                Grid.SetColumn(revBtn, 1);
+                revBtn.Padding = new Thickness(10, 5, 10, 5);
+                revBtn.VerticalAlignment = VerticalAlignment.Center;
+                revBtn.Margin = new Thickness(12, 0, 0, 0);
+                Grid.SetColumn(revBtn, 2);
                 row.Children.Add(revBtn);
-                devSp.Children.Add(row);
+
+                devSp.Children.Add(new Border
+                {
+                    Background = UiFactory.Brush("BgDeepBrush"),
+                    BorderBrush = UiFactory.Brush("EdgeBrush"),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(12, 10, 12, 10),
+                    Margin = new Thickness(0, 0, 0, 8),
+                    SnapsToDevicePixels = true,
+                    Child = row
+                });
             }
         }
         root.Children.Add(UiFactory.CreateCard(devSp));

@@ -100,10 +100,16 @@ let state,
   wake,
   audioCtx;
 const clone = (value) => structuredClone(value);
+const memCache = new Map();
 const cache = {
   get(key) {
     try {
-      return JSON.parse(localStorage.getItem("routine:" + key));
+      const raw = localStorage.getItem("routine:" + key);
+      const cached = memCache.get(key);
+      if (cached && cached.raw === raw) return cached.val;
+      const val = JSON.parse(raw);
+      memCache.set(key, { raw, val });
+      return val;
     } catch {
       return null;
     }
@@ -112,8 +118,7 @@ const cache = {
     try {
       const name = "routine:" + key,
         serialized = JSON.stringify(value);
-      // Recovery snapshots are often captured again on navigation/pagehide.
-      // Read the actual store so another tab's change is never hidden by a cache.
+      memCache.set(key, { raw: serialized, val: value });
       if (localStorage.getItem(name) !== serialized)
         localStorage.setItem(name, serialized);
       return true;
@@ -126,11 +131,15 @@ const cache = {
     }
   },
   remove(key) {
+    memCache.delete(key);
     try {
       localStorage.removeItem("routine:" + key);
     } catch {}
   },
 };
+window.addEventListener("storage", (e) => {
+  if (e.key?.startsWith("routine:")) memCache.delete(e.key.slice(8));
+});
 let diaryBase = null,
   diaryDirty = false,
   editingBase = null,
@@ -202,10 +211,12 @@ document.addEventListener("resume", () => {
     if (outbox) retryPending();
   }
 });
+let inputSyncTimer = null;
 document.addEventListener("input", () => {
   if (session) preserveWork();
   if (editing && $("#editorForm")) preserveWork();
-  updateSyncStatus();
+  clearTimeout(inputSyncTimer);
+  inputSyncTimer = setTimeout(updateSyncStatus, 250);
 });
 const cycle = () =>
   state.cycles.find((c) => c.id === state.currentCycle) || state.cycles[0];
@@ -241,16 +252,22 @@ function toggleSidebar() {
 }
 const PAGE_ORDER = {
   dashboard: 0,
-  workouts: 1,
-  diary: 2,
-  history: 3,
+  profile: 1,
+  history: 1,
+  workouts: 2,
+  diary: 3,
   report: 4,
   mobile: 5,
   settings: 6,
-  session: 1,
+  session: 2,
 };
 let lastNavDir = "neutral";
-function nav(p) {
+let profileSubTab = "summary";
+let evoWorkoutFilter = "all";
+let evoSelectedExercise = null;
+let evoVisibleHistory = 8;
+
+function nav(p, subTab = null) {
   closeControlPopover();
   if (busy) {
     toast("Aguarde o salvamento antes de trocar de tela.");
@@ -260,6 +277,11 @@ function nav(p) {
     toast("Finalize ou encerre o treino em andamento.");
     return;
   }
+  if (p === "history") {
+    p = "profile";
+    subTab = subTab || "evolution";
+  }
+  if (p === "profile" && subTab) profileSubTab = subTab;
   clearTimeout(diaryAutoTimer);
   preserveWork();
   const prevIdx = PAGE_ORDER[page] ?? 0;
@@ -267,8 +289,9 @@ function nav(p) {
   lastNavDir = nextIdx > prevIdx ? "forward" : nextIdx < prevIdx ? "back" : "neutral";
   page = p;
   editing = null;
+  if (typeof window.scrollTo === "function")
+    window.scrollTo({ top: 0, behavior: "instant" });
   render();
-  window.scrollTo({ top: 0, behavior: "instant" });
 }
 function heading(k, t, sub, action = "") {
   return `<div class="heading"><div><div class="eyebrow" style="margin-bottom:12px">${k}</div><h1>${t}</h1><p>${sub}</p></div>${action}</div>`;
@@ -282,8 +305,10 @@ const icons = {
     '<rect x="2" y="1" width="8" height="10"/><rect x="4" y="3" width="4" height="1" fill="var(--bg)"/><rect x="4" y="5" width="4" height="1" fill="var(--bg)"/><rect x="4" y="7" width="3" height="1" fill="var(--bg)"/>',
   history:
     '<rect x="1" y="7" width="2" height="4"/><rect x="5" y="4" width="2" height="7"/><rect x="9" y="1" width="2" height="10"/>',
+  profile:
+    '<rect x="4" y="1" width="4" height="4"/><rect x="2" y="6" width="8" height="2"/><rect x="2" y="8" width="8" height="3"/>',
   report:
-    '<rect x="2" y="1" width="6" height="1"/><rect x="8" y="2" width="1" height="1"/><rect x="2" y="2" width="1" height="9"/><rect x="9" y="3" width="1" height="8"/><rect x="2" y="10" width="8" height="1"/><rect x="4" y="4" width="4" height="1"/><rect x="4" y="6" width="4" height="1"/><rect x="4" y="8" width="3" height="1"/>',
+    '<rect x="1" y="10" width="10" height="1"/><rect x="2" y="6" width="2" height="3"/><rect x="5" y="4" width="2" height="5"/><rect x="8" y="1" width="2" height="8"/>',
   mobile:
     '<rect x="3" y="1" width="6" height="1"/><rect x="3" y="10" width="6" height="1"/><rect x="3" y="2" width="1" height="8"/><rect x="8" y="2" width="1" height="8"/><rect x="5" y="8" width="2" height="1"/>',
   settings:
@@ -338,6 +363,45 @@ const observer = new MutationObserver((records) => {
   }
 });
 observeControls();
+function renderNav() {
+  const navEl = $("#nav");
+  if (!navEl) return;
+  const items = [
+    ["dashboard", "Início", "Visão geral", 0],
+    ["profile", "Perfil", "Perfil", 0],
+    ["workouts", "Treinos", "Meus treinos", 1],
+    ["diary", "Diário", "Diário alimentar", 1],
+    ["report", "Relatórios", "Relatórios", 1],
+    ["mobile", "Celular", "Usar no celular", 2],
+    ["settings", "Ajustes", "Configurações", 2],
+    ["more", "Mais", "Mais", 3],
+  ];
+  if (!navEl.dataset.built) {
+    let lastGroup = -1;
+    navEl.innerHTML = items
+      .map(([p, shortName, fullName, group]) => {
+        const sep = lastGroup !== -1 && group !== lastGroup && p !== "more"
+          ? '<span class="nav-sep" aria-hidden="true"></span>'
+          : "";
+        lastGroup = group;
+        return `${sep}<button data-nav="${p}" title="${fullName}" aria-label="${fullName}" onclick="${p === "more" ? "moreMenu()" : `nav('${p}')`}"><b aria-hidden="true"><svg viewBox="0 0 12 12" fill="currentColor" shape-rendering="crispEdges">${icons[p]}</svg></b><span class="nav-label-full">${fullName}</span><span class="nav-label-short" aria-hidden="true">${shortName}</span></button>`;
+      })
+      .join("");
+    navEl.dataset.built = "1";
+  }
+  const morePages = ["profile", "report", "settings", "mobile"];
+  navEl.querySelectorAll("button[data-nav]").forEach((btn) => {
+    const p = btn.dataset.nav;
+    const isActive =
+      page === p ||
+      (p === "more" && morePages.includes(page)) ||
+      (page === "session" && p === "workouts");
+    btn.classList.toggle("active", isActive);
+    if (!isActive) btn.classList.remove("dock-pop");
+    if (isActive) btn.setAttribute("aria-current", "page");
+    else btn.removeAttribute("aria-current");
+  });
+}
 function render() {
   const renderStarted = performance.now();
   if (page !== "mobile") window.stopMobileAccess?.();
@@ -346,25 +410,14 @@ function render() {
   applySidebar();
   applyExperience();
   document.body.classList.toggle("training-view", page === "session");
+  if (page !== "session") {
+    document.body.classList.remove("timer-mini-hud");
+    if (typeof cleanupTimerPiP === "function" && typeof pipState !== "undefined" && pipState.active) {
+      cleanupTimerPiP();
+    }
+  }
   today = date();
-  $("#nav").innerHTML = [
-    ["dashboard", "◫", "Visão geral"],
-    ["workouts", "⌁", "Meus treinos"],
-    ["diary", "▤", "Diário alimentar"],
-    ["history", "↗", "Evolução"],
-    ["report", "▧", "Relatórios"],
-    ["mobile", "▯", "Usar no celular"],
-    ["settings", "⚙", "Configurações"],
-    ["more", "…", "Mais"],
-  ]
-    .map(
-      ([p, i, n]) =>
-        `<button title="${n}" aria-label="${n}" class="${page === p || (p === "more" && ["history", "settings", "report", "mobile"].includes(page)) || (page === "session" && p === "workouts") ? "active" : ""}" onclick="${p === "more" ? "moreMenu()" : `nav('${p}')`}"><b aria-hidden="true"><svg viewBox="0 0 12 12" fill="currentColor" shape-rendering="crispEdges">${icons[p]}</svg></b><span class="nav-label-full">${n}</span><span class="nav-label-short" aria-hidden="true">${{ dashboard: "Início", workouts: "Treinos", diary: "Diário", history: "Evolução", report: "Relatório", mobile: "Celular", settings: "Ajustes", more: "Mais" }[p]}</span></button>`,
-    )
-    .join("");
-  $("#nav")
-    .querySelectorAll("button.active")
-    .forEach((el) => el.setAttribute("aria-current", "page"));
+  renderNav();
   $("#dateLabel").textContent = new Date().toLocaleDateString("pt-BR", {
     day: "2-digit",
     month: "short",
@@ -373,7 +426,11 @@ function render() {
   if (page === "dashboard") dashboard();
   if (page === "workouts") workouts();
   if (page === "diary") diary();
-  if (page === "history") renderHistory();
+  if (page === "history") {
+    profileSubTab = "evolution";
+    profileView();
+  }
+  if (page === "profile") profileView();
   if (page === "report") report();
   if (page === "settings") settings();
   if (page === "mobile") mobileAccess();
@@ -382,31 +439,54 @@ function render() {
   updateSyncStatus();
   window.RoutineDiagnostics?.paint(page, performance.now() - renderStarted);
 }
+let kineticParity = 0;
+let eyebrowTypeTimer = null;
+function animateTerminalEyebrow() {
+  clearInterval(eyebrowTypeTimer);
+  if (
+    document.body.classList.contains("quiet-motion") ||
+    /jsdom/i.test(navigator.userAgent || "")
+  )
+    return;
+  const el = document.querySelector("#app .heading .eyebrow");
+  if (!el) return;
+  const full = el.textContent || "";
+  if (full.length <= 2) return;
+  let pos = Math.min(full.length, 2);
+  el.textContent = full.slice(0, pos);
+  eyebrowTypeTimer = setInterval(() => {
+    if (!el.isConnected) {
+      clearInterval(eyebrowTypeTimer);
+      return;
+    }
+    pos = Math.min(full.length, pos + 2);
+    el.textContent = full.slice(0, pos);
+    if (pos >= full.length) clearInterval(eyebrowTypeTimer);
+  }, 16);
+}
 function triggerPocketKinetic() {
   const app = $("#app");
   if (!app) return;
-  app.dataset.navDir = lastNavDir;
-  app.classList.remove("page-enter");
-  void app.offsetWidth;
-  app.classList.add("page-enter");
-  if (document.body.classList.contains("quiet-motion")) return;
-  const items = app.querySelectorAll(
-    ".training-hero, .cycle-panel, .daily-lanes > button, .workout-library-card, .meal-card, .card, .audio-settings, .diary-calendar",
-  );
-  items.forEach((el, idx) => {
-    el.style.setProperty("--stagger", `${Math.min(idx, 6) * 40}ms`);
-    el.classList.remove("kinetic-item");
-    void el.offsetWidth;
-    el.classList.add("kinetic-item");
-  });
+  const dir = lastNavDir;
+  lastNavDir = "neutral";
+  app.dataset.navDir = dir;
+  app.classList.remove("page-enter", "page-enter-a", "page-enter-b");
+  const quiet = document.body.classList.contains("quiet-motion");
+  if (quiet) return;
+
+  kineticParity = (kineticParity + 1) % 2;
+  app.classList.add(kineticParity === 0 ? "page-enter-a" : "page-enter-b");
+  animateTerminalEyebrow();
+
   const activeNav = $("#nav button.active");
   if (activeNav) {
     activeNav.classList.remove("dock-pop");
-    void activeNav.offsetWidth;
     activeNav.classList.add("dock-pop");
   }
 }
 function streak() {
+  if (typeof calculateStreakWithShields === "function")
+    return calculateStreakWithShields(state.history).activeStreak;
   const days = new Set(state.history.map((h) => h.date));
   let d = new Date();
   if (!days.has(date(d))) d.setDate(d.getDate() - 1);
@@ -566,10 +646,10 @@ function paintWorkouts() {
     audioControls() +
     `<div class="grid workout-library">${
       cycle()
-        .workouts.map(
-          (w) =>
-            `<div class="card workout-library-card"><div class="row"><div><span class="eyebrow">${esc(w.schedule)}</span><h2>${esc(w.name)}</h2></div><button class="btn" onclick="editWorkout('${w.id}')">Editar ↗</button></div><details class="workout-outline"><summary>${w.exercises.length} exercícios · conferir sequência</summary>${w.exercises.map((e) => `<div class="line row"><div><span class="tag">${esc(e.block)}</span><p style="margin-top:9px">${esc(e.name)}</p></div><span class="muted">${e.sets} × ${esc(e.target)}${e.type === "time" ? "s" : /reps/i.test(e.target) ? "" : " reps"}<br>${e.rest}s descanso</span></div>`).join("")}</details><div class="row action-after"><button class="btn danger" onclick="deleteWorkout('${w.id}')">Excluir treino</button><button class="btn primary" onclick="configureTraining('${w.id}')">Treinar agora ↗</button></div></div>`,
-        )
+        .workouts.map((w, wIdx) => {
+          const tint = typeof workoutThemeTint === "function" ? workoutThemeTint(wIdx) : "var(--accent)";
+          return `<div class="card workout-library-card" style="--workout-tint:${tint}"><div class="row"><div><span class="eyebrow workout-index-tag">${String(wIdx + 1).padStart(2, "0")} · ${esc(w.schedule || "Ritmo livre")}</span><h2>${esc(w.name)}</h2></div><button class="btn" onclick="editWorkout('${w.id}')">Editar ↗</button></div><details class="workout-outline"><summary>${w.exercises.length} exercícios · conferir sequência</summary>${w.exercises.map((e) => `<div class="line row"><div><span class="tag block-tag" data-block="${typeof blockKey === "function" ? blockKey(e.block) : "forca"}">${esc(e.block)}</span><p style="margin-top:9px">${esc(e.name)}</p></div><span class="muted">${e.sets} × ${esc(e.target)}${e.type === "time" ? "s" : /reps/i.test(e.target) ? "" : " reps"}<br>${e.rest}s descanso</span></div>`).join("")}</details><div class="row action-after"><button class="btn danger" onclick="deleteWorkout('${w.id}')">Excluir treino</button><button class="btn primary" onclick="configureTraining('${w.id}')">Treinar agora ↗</button></div></div>`;
+        })
         .join("") ||
       '<p class="empty">Nenhum treino. Crie um plano para começar.</p>'
     }</div>`;
@@ -833,6 +913,7 @@ async function finishTraining() {
   if (await save(n)) {
     wake?.release().catch(() => {});
     stopTrainingTimer();
+    if (typeof cleanupTimerPiP === "function") cleanupTimerPiP();
     session = null;
     persistSession();
     page = "dashboard";
@@ -840,13 +921,106 @@ async function finishTraining() {
     toast("Treino registrado. Mais um passo dado.");
   }
 }
-const meals = [
+const essentialMeals = [
   "Café da Manhã",
   "Almoço",
   "Café da Tarde",
   "Janta",
-  "Lanches/Doces extras",
 ];
+const extraMeal = "Lanches/Doces extras";
+const meals = [...essentialMeals, extraMeal];
+let diaryCurrentStatus = "";
+
+function updateDiaryProgressiveUi() {
+  const form = $("#diaryForm");
+  if (!form) return;
+  const essentialCount = essentialMeals.filter((_, i) => $("#meal" + i)?.value?.trim()).length;
+  const hasExtra = !!$("#meal4")?.value?.trim();
+  const allEssential = essentialCount >= essentialMeals.length;
+
+  if (!allEssential && diaryCurrentStatus === "complete") {
+    diaryCurrentStatus = "draft";
+  }
+
+  const counter = $("#diaryMealCounter");
+  if (counter) {
+    counter.textContent = `${essentialCount}/4 essenciais${hasExtra ? " (+ extras)" : ""}`;
+  }
+
+  const isComplete = diaryCurrentStatus === "complete";
+  const finishBtn = form.querySelector('[data-status="complete"]');
+  const draftBtn = form.querySelector('[data-status="draft"]');
+  const copyBtn = $("#copyDiaryButton");
+  const pendingHint = $("#diaryPendingHint");
+  const goalsReminder = $("#diaryGoalsReminder");
+  const stateTag = form.querySelector(".diary-state .tag");
+
+  if (finishBtn) finishBtn.hidden = !(allEssential && !isComplete);
+  if (copyBtn) copyBtn.hidden = !isComplete;
+  if (draftBtn) draftBtn.hidden = isComplete;
+  if (pendingHint) {
+    if (isComplete) {
+      pendingHint.hidden = true;
+    } else if (allEssential) {
+      pendingHint.hidden = false;
+      pendingHint.textContent = "4/4 essenciais prontas. Finalize o diário para liberar a cópia p/ IA.";
+    } else {
+      const missing = essentialMeals.length - essentialCount;
+      pendingHint.hidden = false;
+      pendingHint.textContent = `Preencha mais ${missing} ${missing === 1 ? "refeição essencial" : "refeições essenciais"} para finalizar (extras é opcional).`;
+    }
+  }
+  if (goalsReminder) {
+    const uncheckedCount = [...form.querySelectorAll("[data-goal]")].filter((el) => !el.checked).length;
+    if (!isComplete && state.goals.length > 0 && uncheckedCount > 0) {
+      goalsReminder.hidden = false;
+      goalsReminder.textContent = `Lembrete: ${uncheckedCount} ${uncheckedCount === 1 ? "meta do dia ainda desmarcada" : "metas do dia ainda desmarcadas"} — confira antes de finalizar.`;
+    } else {
+      goalsReminder.hidden = true;
+    }
+  }
+  if (stateTag) {
+    stateTag.textContent = isComplete ? "FINALIZADO" : (diaryCurrentStatus === "draft" || essentialCount > 0 || hasExtra ? "RASCUNHO" : "ABERTO");
+  }
+}
+
+function syncDiaryGoalFromModal(goalId, checked) {
+  const input = [...document.querySelectorAll("#diaryForm [data-goal]")].find(
+    (el) => el.dataset.goal === goalId,
+  );
+  if (input) input.checked = !!checked;
+  diaryDirty = true;
+  updateDiaryProgressiveUi();
+  captureDiary();
+  scheduleDiaryAutosave();
+}
+
+function confirmFinishDiaryFromModal() {
+  document.querySelectorAll("[data-modal-goal]").forEach((cb) => {
+    syncDiaryGoalFromModal(cb.dataset.modalGoal, cb.checked);
+  });
+  closeModal();
+  return saveDiary("complete");
+}
+
+function requestFinishDiary() {
+  const form = $("#diaryForm");
+  if (!form) return saveDiary("complete");
+  const goalInputs = [...form.querySelectorAll("[data-goal]")];
+  const uncheckedCount = goalInputs.filter((el) => !el.checked).length;
+  if (uncheckedCount === 0 || state.goals.length === 0) {
+    return saveDiary("complete");
+  }
+  const listHtml = state.goals
+    .map((g) => {
+      const checked = goalInputs.some((el) => el.dataset.goal === g.id && el.checked);
+      return `<label class="check"><input type="checkbox" data-modal-goal="${esc(g.id)}" ${checked ? "checked" : ""} onchange="syncDiaryGoalFromModal('${esc(g.id)}', this.checked)"><span>${esc(g.name)}</span></label>`;
+    })
+    .join("");
+  openModal(
+    `<h2>&gt; conferir metas do dia</h2><p class="footnote">Você ainda deixou ${uncheckedCount} ${uncheckedCount === 1 ? "meta desmarcada" : "metas desmarcadas"} hoje. Marque o que cumpriu ou finalize assim mesmo:</p><div class="diary-goals-grid diary-goals-modal-list">${listHtml}</div><div class="timeractions"><button type="button" class="btn" onclick="closeModal()">Voltar</button><button type="button" class="btn primary" onclick="confirmFinishDiaryFromModal()">✓ Finalizar diário</button></div>`,
+  );
+}
 function diaryStatus(entry) {
   if (!entry?.updatedAt)
     return entry?.status === "draft"
@@ -901,17 +1075,21 @@ function diary() {
   diaryDirty = !!saved;
   diaryBase = clone(saved ? saved.base : state.diary[mealDate] || null);
   const d = saved?.entry || state.diary[mealDate] || {};
-  const filledCount = meals.filter((m) => d.meals?.[m]?.trim()).length;
+  const filledEssential = essentialMeals.filter((m) => d.meals?.[m]?.trim()).length;
+  const hasExtra = !!d.meals?.[extraMeal]?.trim();
+  diaryCurrentStatus = d.status === "complete" && filledEssential >= 4 ? "complete" : (d.status || "");
   $("#app").innerHTML =
     heading(
       "03 // DIÁRIO TÁTICO",
       "Diário alimentar.",
-      "Preencha no seu tempo. O rascunho é salvo automaticamente.",
+      "4 refeições essenciais contam para fechar o dia. Lanches/Doces extras é opcional.",
     ) +
-    `<form id="diaryForm" class="card"><div class="diary-state"><span class="tag">${d.status === "draft" ? "RASCUNHO" : d.meals ? "FINALIZADO" : "ABERTO"}</span><span id="diaryMealCounter" class="diary-meal-counter">${filledCount}/5 refeições</span><span id="diarySaveStatus" class="muted" role="status" aria-live="polite">${esc(saved ? "Recuperado neste dispositivo — salve para sincronizar." : diaryStatus(d))}</span></div><label class="diary-date-label">Data</label><input id="mealDate" type="date" value="${mealDate}" onchange="changeDiaryDate(this.value)"><div class="formgrid">${meals.map((m, i) => `<div class="meal-card ${d.meals?.[m]?.trim() ? "has-entry" : ""}"><div class="meal-card-head"><label for="meal${i}"><span class="meal-num">${String(i + 1).padStart(2, "0")}</span> ${m}</label><span class="meal-status">${d.meals?.[m]?.trim() ? "[✓]" : "[ ]"}</span></div><textarea id="meal${i}" placeholder="o que você comeu?">${esc(d.meals?.[m] || "")}</textarea></div>`).join("")}</div><div class="sectionhead" style="margin-top:20px"><h3>&gt; pequenos compromissos</h3><button type="button" class="btn small" onclick="goalDialog()">personalizar</button></div><div class="diary-goals-grid">${state.goals.map((g) => `<label class="check"><input type="checkbox" data-goal="${g.id}" ${d.checks?.[g.id] ? "checked" : ""}><span>${esc(g.name)}</span></label>`).join("")}</div><div class="diary-savebar"><button type="submit" class="btn" data-status="draft">salvar rascunho</button><button type="submit" class="btn primary" data-status="complete">✓ finalizar diário</button><button type="button" id="copyDiaryButton" class="btn" onclick="copyDiaryForGemini()">copiar para ia ↗</button></div><p class="footnote">O rascunho mantém refeições e metas salvas automaticamente neste aparelho e no PC.</p></form>`;
+    `<form id="diaryForm" class="card"><div class="diary-state"><span class="tag">${diaryCurrentStatus === "complete" ? "FINALIZADO" : d.meals ? "RASCUNHO" : "ABERTO"}</span><span id="diaryMealCounter" class="diary-meal-counter">${filledEssential}/4 essenciais${hasExtra ? " (+ extras)" : ""}</span><span id="diarySaveStatus" class="muted" role="status" aria-live="polite">${esc(saved ? "Recuperado neste dispositivo — salve para sincronizar." : diaryStatus(d))}</span></div><label class="diary-date-label">Data</label><input id="mealDate" type="date" value="${mealDate}" onchange="changeDiaryDate(this.value)"><div class="formgrid">${meals.map((m, i) => `<div class="meal-card ${d.meals?.[m]?.trim() ? "has-entry" : ""} ${m === extraMeal ? "meal-optional" : ""}"><div class="meal-card-head"><label for="meal${i}"><span class="meal-num">${String(i + 1).padStart(2, "0")}</span> ${m}${m === extraMeal ? ' <small class="meal-opt-tag">(opcional)</small>' : ""}</label><span class="meal-status">${d.meals?.[m]?.trim() ? "[✓]" : "[ ]"}</span></div><textarea id="meal${i}" placeholder="o que você comeu?">${esc(d.meals?.[m] || "")}</textarea></div>`).join("")}</div><div class="sectionhead" style="margin-top:20px"><h3>&gt; pequenos compromissos</h3><button type="button" class="btn small" onclick="goalDialog()">personalizar</button></div><div class="diary-goals-grid">${state.goals.map((g) => `<label class="check"><input type="checkbox" data-goal="${g.id}" ${d.checks?.[g.id] ? "checked" : ""}><span>${esc(g.name)}</span></label>`).join("")}</div><p id="diaryPendingHint" class="footnote"></p><p id="diaryGoalsReminder" class="diary-goals-reminder" hidden></p><div class="diary-savebar"><button type="submit" class="btn" data-status="draft">salvar rascunho</button><button type="submit" class="btn primary" data-status="complete">✓ finalizar diário</button><button type="button" id="copyDiaryButton" class="btn primary" onclick="copyDiaryForGemini()">copiar dia p/ ia ↗</button></div><p class="footnote">O rascunho mantém refeições e metas salvas automaticamente neste aparelho e no PC.</p></form>`;
   $("#diaryForm").onsubmit = (ev) => {
     ev.preventDefault();
-    saveDiary(ev.submitter?.dataset.status || "draft");
+    const st = ev.submitter?.dataset.status || "draft";
+    if (st === "complete") requestFinishDiary();
+    else saveDiary(st);
   };
   $("#diaryForm").addEventListener("input", (ev) => {
     if (ev.target.id !== "mealDate") {
@@ -924,11 +1102,7 @@ function diary() {
           ? "[✓]"
           : "[ ]";
       }
-      const counter = $("#diaryMealCounter");
-      if (counter) {
-        const count = meals.filter((_, i) => $("#meal" + i)?.value?.trim()).length;
-        counter.textContent = `${count}/5 refeições`;
-      }
+      updateDiaryProgressiveUi();
       captureDiary();
       $("#diarySaveStatus").textContent =
         "Guardado neste aparelho. Salvando rascunho automaticamente…";
@@ -936,13 +1110,14 @@ function diary() {
     }
   });
   enhanceDiary();
+  updateDiaryProgressiveUi();
 }
 
 function diaryMarkdown() {
   const form = $("#diaryForm");
   const lines = [
     `# Routine — Diário alimentar`,
-    `Data: ${mealDate}`,
+    `Data: ${fmtDateBr(mealDate)}`,
     "Conteúdo atual do diário (pode estar em preenchimento).",
     "",
     "## Refeições",
@@ -1041,8 +1216,8 @@ async function saveDiary(status, automatic = false) {
       : changed
         ? "Novas alterações guardadas; salvando novamente…"
         : diaryStatus(entry);
-    form.querySelector(".diary-state .tag").textContent =
-      status === "draft" ? "RASCUNHO" : "DIÁRIO SALVO";
+    diaryCurrentStatus = status;
+    updateDiaryProgressiveUi();
     if (!automatic) {
       const button = form.querySelector(`[data-status="${status}"]`);
       if (button) {
@@ -1102,27 +1277,207 @@ async function saveGoals() {
     diary();
   }
 }
+function badgeGroupMarkup(title, subtitle, items) {
+  return `<section class="card"><h2>${esc(title)}</h2><p class="footnote" style="margin-bottom:14px">${esc(subtitle)}</p><div class="badge-grid">${items
+    .map((b) => {
+      const pct = Math.min(100, Math.round((b.current / Math.max(1, b.target)) * 100));
+      const spriteId = b.sprite || b.icon || "s5";
+      const src = `/badges/${spriteId}${b.unlocked ? "" : "-locked"}.png`;
+      return `<article class="badge-card ${b.unlocked ? "unlocked" : "locked"} ${b.gold ? "gold" : ""}" data-badge="${esc(b.id)}"><div class="badge-icon-wrap sprite-wrap"><img class="badge-sprite" src="${src}" width="48" height="48" alt="" loading="lazy" decoding="async"></div><div class="badge-body"><div class="badge-head"><b>${esc(b.title)}</b><span class="badge-status">${b.unlocked ? "✓ conquistado" : `${b.current}/${b.target}`}</span></div><p>${b.unlocked ? esc(b.desc) : `??? · ${esc(b.desc)}`}</p><div class="progress badge-bar"><i style="width:${pct}%"></i></div></div></article>`;
+    })
+    .join("")}</div></section>`;
+}
+const PROFILE_SUBTAB_ORDER = { summary: 0, evolution: 1 };
+let subTabParity = 0;
+
+function profileSummaryMarkup() {
+  const { streakInfo, milestones, quarterly, volume, hydration } = evaluateBadges(state);
+  const hMeters = normalizeHeightMeters(state.profile.height);
+  const shieldPips = [0, 1]
+    .map(
+      (i) =>
+        `<span class="shield-slot ${i < streakInfo.availableShields ? "armed" : ""}">${i < streakInfo.availableShields ? "◈ escudo ativo" : "◇ slot vazio"}</span>`,
+    )
+    .join("");
+  return (
+    `<div class="grid twocol"><section class="card"><span class="eyebrow">&gt; FICHA DO ATLETA</span><h2>Resumo atual</h2><div class="profile-metrics"><div class="cycle-fact-box"><b>${state.profile.weightKnown === false ? "—" : esc(state.profile.weight) + " kg"}</b><span>peso atual</span></div><div class="cycle-fact-box"><b>${hMeters.toFixed(2)} m</b><span>altura</span></div><div class="cycle-fact-box"><b>${streakInfo.activeStreak}d</b><span>sequência atual</span></div><div class="cycle-fact-box"><b>${streakInfo.bestStreak}d</b><span>melhor sequência</span></div></div><p class="footnote" style="margin-top:12px">${esc(state.profile.notes || "Sem observações no perfil.")}</p><div class="settings-actions" style="margin-top:12px"><button class="btn small" onclick="welcomeRoutine()">Editar idade e altura</button></div></section><section class="card"><span class="eyebrow">&gt; ESCUDO DE CONSTÂNCIA</span><h2>Proteção automática</h2><p class="footnote">A cada 5 dias seguidos de treino você ganha 1 escudo (máximo 2). Se precisar faltar por descanso, doença ou imprevisto, o escudo protege sua sequência automaticamente.</p><div class="shield-slots">${shieldPips}</div><p class="footnote" style="margin-top:10px">${streakInfo.availableShields >= 2 ? "Escudos no limite máximo (2/2)." : `Faltam <b>${streakInfo.daysToNextShield}</b> dia(s) para o próximo escudo.`}</p></section></div>` +
+    badgeGroupMarkup("Selos Trimestrais", "Criaturas das 4 estações · 24+ treinos no trimestre", quarterly) +
+    badgeGroupMarkup("Marcos de Constância", "Linha evolutiva de disciplina (incluindo dias protegidos)", milestones) +
+    badgeGroupMarkup("Volume &amp; Ciclos", "Sessões totais e ciclos concluídos", volume) +
+    badgeGroupMarkup("Hidratação", "Monstrinhos aquáticos desbloqueados ao bater sua meta de água", hydration)
+  );
+}
+
+function renderProfileSubBody(dir = "neutral") {
+  const host = $("#profileSubContent");
+  if (!host) {
+    profileView();
+    return;
+  }
+  if (profileSubTab === "evolution") {
+    host.innerHTML = evolutionSubtabMarkup();
+    wireEvolutionHandlers();
+  } else {
+    host.innerHTML = profileSummaryMarkup();
+  }
+  host.classList.remove("subtab-enter-a", "subtab-enter-b");
+  host.dataset.subDir = dir;
+  if (!document.body.classList.contains("quiet-motion")) {
+    subTabParity = (subTabParity + 1) % 2;
+    host.classList.add(subTabParity === 0 ? "subtab-enter-a" : "subtab-enter-b");
+  }
+}
+
+function switchProfileSubTab(nextTab) {
+  if (!["summary", "evolution"].includes(nextTab)) return;
+  if (profileSubTab === nextTab && $("#profileSubContent")) return;
+  const prevIdx = PROFILE_SUBTAB_ORDER[profileSubTab] ?? 0;
+  const nextIdx = PROFILE_SUBTAB_ORDER[nextTab] ?? 0;
+  const dir = nextIdx > prevIdx ? "forward" : nextIdx < prevIdx ? "back" : "neutral";
+  profileSubTab = nextTab;
+
+  const buttons = document.querySelectorAll(".profile-subtabs button");
+  const keys = ["summary", "evolution"];
+  buttons.forEach((btn, idx) => {
+    btn.setAttribute("aria-pressed", String(keys[idx] === profileSubTab));
+  });
+
+  if ($("#profileSubContent")) {
+    renderProfileSubBody(dir);
+  } else {
+    profileView();
+  }
+}
+
+function profileView() {
+  if (profileSubTab !== "evolution") profileSubTab = "summary";
+  const { milestones, quarterly, volume, hydration } = evaluateBadges(state);
+  const unlockedCount = [...milestones, ...quarterly, ...volume, ...hydration].filter((b) => b.unlocked).length;
+  const totalCount = milestones.length + quarterly.length + volume.length + hydration.length;
+  const subBar = `<div class="segmented-control profile-subtabs" role="tablist" aria-label="Seções do perfil"><button type="button" role="tab" aria-pressed="${profileSubTab === "summary"}" onclick="switchProfileSubTab('summary')">Resumo &amp; Selos</button><button type="button" role="tab" aria-pressed="${profileSubTab === "evolution"}" onclick="switchProfileSubTab('evolution')">Evolução</button></div>`;
+  const headerHtml = heading(
+    "02 // PERFIL",
+    "Perfil.",
+    `${unlockedCount} de ${totalCount} monstrinhos 32-bit desbloqueados`,
+    '<button class="btn" onclick="profileDialog()">+ Registrar peso ↗</button>',
+  );
+  $("#app").innerHTML = headerHtml + subBar + `<div id="profileSubContent" data-sub-dir="neutral"></div>`;
+  renderProfileSubBody("neutral");
+}
+
+function evolutionSubtabMarkup() {
+  const c = cycle();
+  const cycleHistory = state.history.filter((h) => h.cycleId === c.id).slice().reverse();
+  const totalSets = cycleHistory.reduce((n, h) => n + h.results.length, 0);
+  const avgMin = cycleHistory.length ? Math.round(cycleHistory.reduce((n, h) => n + (Number(h.duration) || 0), 0) / cycleHistory.length / 60) : 0;
+  let perWeek = 0;
+  if (cycleHistory.length) {
+    const firstIso = cycleHistory[cycleHistory.length - 1].date;
+    const spanWeeks = Math.max(1, (new Date(today + "T12:00:00") - new Date(firstIso + "T12:00:00")) / 604800000);
+    perWeek = (cycleHistory.length / spanWeeks).toFixed(1);
+  }
+  const orderedW = state.profile.weights.slice().sort((a, b) => a.date.localeCompare(b.date)).slice(-16);
+  const wSvg = orderedW.length >= 2
+    ? (() => {
+        const vals = orderedW.map((w) => w.weight);
+        const min = Math.min(...vals), max = Math.max(...vals);
+        const span = Math.max(0.5, max - min);
+        const pts = orderedW.map((w, i) => [16 + (i * 568) / Math.max(1, orderedW.length - 1), 95 - ((w.weight - min) / span) * 70]);
+        return `<svg class="trend-chart evo-weight-chart" viewBox="0 0 600 110" role="img" aria-label="Evolução de peso"><path d="M16 95H584" stroke="var(--border-strong)" fill="none"/><polyline points="${pts.map((p) => p.join(",")).join(" ")}" fill="none" stroke="var(--accent)" stroke-width="3"/>${pts.map(([x, y], i) => `<rect x="${x - 4}" y="${y - 4}" width="8" height="8" fill="var(--accent)"><title>${fmtDateBr(orderedW[i].date)}: ${orderedW[i].weight} kg</title></rect>`).join("")}</svg>`;
+      })()
+    : '<p class="footnote">Registre pelo menos 2 pesagens para ver a linha de tendência.</p>';
+
+  const allowedNames = evoWorkoutFilter === "all"
+    ? null
+    : new Set((c.workouts.find((w) => w.id === evoWorkoutFilter)?.exercises || []).map((e) => e.name.trim().toLowerCase()));
+
+  const exMap = new Map();
+  for (const h of state.history) {
+    for (const r of h.results) {
+      if (r.estimated) continue;
+      const k = exerciseKey(r);
+      if (allowedNames && !allowedNames.has(r.name.trim().toLowerCase())) continue;
+      if (!exMap.has(k)) exMap.set(k, r);
+    }
+  }
+  const prCards = [...exMap.entries()].map(([k, r]) => {
+    const pts = exerciseSessions(k, "all");
+    if (!pts.length) return "";
+    const unit = r.type === "time" ? "s" : " reps";
+    const pr = Math.max(...pts.flatMap((p) => p.results.map((s) => s.actual)));
+    const lastAvg = pts[pts.length - 1].average;
+    const prevAvg = pts.length >= 2 ? pts[pts.length - 2].average : lastAvg;
+    const delta = lastAvg - prevAvg;
+    const deltaLabel = pts.length < 2 ? `${pts.length} sessão` : (delta > 0.05 ? `+${delta.toFixed(1)}${unit}` : delta < -0.05 ? `${delta.toFixed(1)}${unit}` : "= estável");
+    const active = evoSelectedExercise === k;
+    return `<button type="button" class="evo-pr-card ${active ? "active" : ""}" data-ex-key="${esc(k)}"><b>${esc(r.name)}</b><span>PR: ${pr}${unit} · média: ${lastAvg.toFixed(1)}${unit}</span><small>${deltaLabel}</small></button>`;
+  }).join("") || '<p class="empty">Conclua um treino para desbloquear os cards de recorde.</p>';
+
+  const filterChips = `<div class="evo-filter-row"><button type="button" class="btn small ${evoWorkoutFilter === "all" ? "primary" : ""}" data-evo-filter="all">Todos</button>${c.workouts.map((w) => `<button type="button" class="btn small ${evoWorkoutFilter === w.id ? "primary" : ""}" data-evo-filter="${w.id}">${esc(w.name)}</button>`).join("")}</div>`;
+
+  const slice = cycleHistory.slice(0, evoVisibleHistory);
+  const rem = cycleHistory.length - slice.length;
+  const histRows = slice.map((h) => {
+    const timeStr = fmtTimeOfDay(h.started);
+    const durStr = fmtDurationHuman(h.duration);
+    const when = timeStr ? `${fmtDateBr(h.date)} · ${timeStr}` : fmtDateBr(h.date);
+    return `<details class="history-entry"><summary><span><b>${esc(h.workout.name)}</b><small>${esc(when)} · ${esc(durStr)} · ${h.results.length} séries</small></span>${h.results.some((r) => r.estimated) ? '<span class="tag pending-tag">Revisar</span>' : ""}</summary>${resultsPreview(h.results)}<p class="history-note">${esc(h.notes || "Sem observações.")}</p><button class="btn small" onclick="editHistoryResults('${h.id}')">Editar resultados</button></details>`;
+  }).join("") || '<p class="empty">Seu próximo treino começa este histórico.</p>';
+
+  return `<div class="grid twocol"><section class="card"><span class="eyebrow">&gt; RITMO DO CICLO</span><h2>${esc(c.name)}</h2><div class="profile-metrics"><div class="cycle-fact-box"><b>${cycleHistory.length}/${c.goal}</b><span>concluídos</span></div><div class="cycle-fact-box"><b>${perWeek}/sem</b><span>ritmo</span></div><div class="cycle-fact-box"><b>${totalSets}</b><span>séries</span></div><div class="cycle-fact-box"><b>${avgMin} min</b><span>duração média</span></div></div></section><section class="card"><span class="eyebrow">&gt; PESO CORPORAL</span><h2>${state.profile.weightKnown === false ? "Não informado" : esc(state.profile.weight) + " kg"}</h2>${wSvg}</section></div><section class="card"><span class="eyebrow">&gt; RECORDES (PR) &amp; PROGRESSO</span><h2>Clique em um exercício para ver o gráfico</h2>${filterChips}<div class="evo-pr-grid">${prCards}</div><div id="evoChartHost"></div></section><section class="card"><span class="eyebrow">&gt; HISTÓRICO DO CICLO</span><h2>Sessões registradas (${cycleHistory.length})</h2>${histRows}${rem > 0 ? `<button type="button" class="btn small action-after" id="evoLoadMoreBtn">Mostrar mais (+${Math.min(8, rem)} de ${rem})</button>` : ""}</section>`;
+}
+
+function wireEvolutionHandlers() {
+  document.querySelectorAll("[data-evo-filter]").forEach((btn) => {
+    btn.onclick = () => {
+      evoWorkoutFilter = btn.dataset.evoFilter;
+      profileView();
+    };
+  });
+  const paintSelectedChart = () => {
+    const host = $("#evoChartHost");
+    if (!host) return;
+    if (!evoSelectedExercise) {
+      host.innerHTML = "";
+      return;
+    }
+    const points = exerciseSessions(evoSelectedExercise, "all").slice(-30);
+    const unit = evoSelectedExercise.endsWith("|time") ? "s" : "reps";
+    if (!points.length) {
+      host.innerHTML = "";
+      return;
+    }
+    const max = Math.max(1, ...points.map((p) => p.average));
+    const coords = points.map((p, i) => [20 + (i * 560) / Math.max(1, points.length - 1), 150 - (p.average / max) * 120]);
+    const current = points[points.length - 1];
+    const previous = points[points.length - 2];
+    const delta = previous ? current.average - previous.average : 0;
+    host.innerHTML = `<div class="evo-chart-drawer"><p class="footnote">Última sessão: <b>${current.average.toFixed(1)} ${unit}/série</b>${previous ? ` · ${delta > 0 ? "+" : ""}${delta.toFixed(1)} ${unit}/série` : ""}</p><svg class="trend-chart" viewBox="0 0 600 180"><path d="M20 150H580" stroke="var(--border-strong)" fill="none"/><polyline points="${coords.map((p) => p.join(",")).join(" ")}" fill="none" stroke="var(--accent)" stroke-width="3"/>${coords.map(([x, y], i) => `<rect x="${x - 4}" y="${y - 4}" width="8" height="8" fill="var(--accent)" stroke="var(--bg-deep)" stroke-width="1.5"><title>${fmtDateBr(points[i].date)}: ${points[i].average.toFixed(1)} ${unit}/série</title></rect>`).join("")}</svg></div>`;
+  };
+  document.querySelectorAll("[data-ex-key]").forEach((btn) => {
+    btn.onclick = () => {
+      evoSelectedExercise = evoSelectedExercise === btn.dataset.exKey ? null : btn.dataset.exKey;
+      document.querySelectorAll("[data-ex-key]").forEach((b) => b.classList.toggle("active", b.dataset.exKey === evoSelectedExercise));
+      paintSelectedChart();
+    };
+  });
+  paintSelectedChart();
+  const moreBtn = $("#evoLoadMoreBtn");
+  if (moreBtn) {
+    moreBtn.onclick = () => {
+      evoVisibleHistory += 8;
+      profileView();
+    };
+  }
+}
+
 function renderHistory() {
-  const records = state.history
-    .filter((h) => h.cycleId === cycle().id)
-    .slice()
-    .reverse();
-  $("#app").innerHTML =
-    heading(
-      "EVOLUÇÃO",
-      "O que você construiu.",
-      esc(cycle().name),
-      '<button class="btn" onclick="profileDialog()">+ Registrar peso</button>',
-    ) +
-    `<div class="grid twocol"><section class="card"><h2>Histórico de treinos</h2>${records.map((h) => `<details class="history-entry"><summary><span><b>${esc(h.workout.name)}</b><small>${esc(h.date.split("-").reverse().join("/"))} · ${Math.round(h.duration / 60)} min · ${h.results.length} séries</small></span>${h.results.some((r) => r.estimated) ? '<span class="tag pending-tag">Revisar</span>' : ""}</summary>${resultsPreview(h.results)}<p class="history-note">${esc(h.notes || "Sem observações.")}</p><button class="btn small" onclick="editHistoryResults('${h.id}')">Editar resultados</button></details>`).join("") || '<p class="empty">Seu próximo treino começa este histórico.</p>'}</section><section class="card"><h2>Além dos números</h2><p class="muted" style="margin:16px 0">${esc(state.profile.notes || "Observe sua força, suas roupas e como você se sente.")}</p>${state.profile.weights
-      .slice()
-      .reverse()
-      .map(
-        (w) =>
-          `<div class="line"><div class="row"><span>${esc(w.date.split("-").reverse().join("/"))}</span><b>${w.weight} kg</b></div><p class="footnote">${esc(w.notes)}</p></div>`,
-      )
-      .join("")}</section></div>`;
-  renderInsights();
+  profileSubTab = "evolution";
+  profileView();
+}
+
+function reportSectionMarkup() {
+  return `<div class="card"><div class="formgrid"><div><label>Período</label><select id="range" onchange="changeReportRange(this.value)"><option value="day">1 dia</option><option value="week" ${reportRange === "week" ? "selected" : ""}>Últimos 7 dias</option><option value="month" ${reportRange === "month" ? "selected" : ""}>Últimos 30 dias</option></select></div><div><label>Data de referência</label><input id="reportDate" type="date" value="${reportDate}" onchange="changeReportDate(this.value)"></div></div><div class="report-toolbar"><span class="eyebrow">SEU PROGRESSO, EM PERSPECTIVA</span><div class="report-actions"><button type="button" class="btn primary small" onclick="downloadReport('md')">Baixar .md ↗</button><button type="button" class="btn small" onclick="downloadReport('txt')">Baixar .txt</button><button type="button" class="btn small" onclick="copyReport()">Copiar</button><button type="button" class="btn small" id="reportSourceButton" onclick="toggleReportSource()">Ver Markdown</button></div></div><article id="reportPreview" class="report-document" aria-label="Relatório formatado"></article><textarea class="report" id="reportText" aria-label="Relatório em Markdown" readonly hidden></textarea><p class="footnote">Baixar .md ou .txt evita travamentos ao colar relatórios longos no Gemini. Nenhum dado é enviado automaticamente.</p></div>` + aiExplanation();
 }
 
 function changeReportRange(value) {
@@ -1137,13 +1492,11 @@ function changeReportDate(value) {
 function report() {
   $("#app").innerHTML =
     heading(
-      "CONTEXTO PARA O PRÓXIMO PASSO",
-      "Seu relatório.",
-      "Veja o essencial e abra os detalhes quando precisar.",
-    ) +
-    `<div class="card"><div class="formgrid"><div><label>Período</label><select id="range" onchange="changeReportRange(this.value)"><option value="day">Dia</option><option value="week" ${reportRange === "week" ? "selected" : ""}>Últimos 7 dias</option><option value="month" ${reportRange === "month" ? "selected" : ""}>Mês completo</option></select></div><div><label>Data de referência (ou mês desejado)</label><input id="reportDate" type="date" value="${reportDate}" onchange="changeReportDate(this.value)"></div></div><div class="report-toolbar"><span class="eyebrow">SEU PROGRESSO, EM PERSPECTIVA</span><div class="report-actions"><button type="button" class="btn primary small" onclick="copyReport()">Copiar relatório completo ↗</button><button type="button" class="btn small" id="reportSourceButton" onclick="toggleReportSource()">Ver Markdown</button></div></div><article id="reportPreview" class="report-document" aria-label="Relatório formatado"></article><textarea class="report" id="reportText" aria-label="Relatório em Markdown" readonly hidden></textarea><p class="footnote">A cópia inclui todos os detalhes do período, mesmo os recolhidos. Nenhum dado é enviado automaticamente para uma IA.</p></div>`;
-  $("#app").insertAdjacentHTML("beforeend", aiExplanation());
-  $("#range").value = reportRange;
+      "05 // RELATÓRIOS",
+      "Relatórios.",
+      "Exporte treinos, diário alimentar e hidratação em Markdown ou texto.",
+    ) + reportSectionMarkup();
+  if ($("#range")) $("#range").value = reportRange;
   generateReport();
 }
 function generateReport() {
@@ -1152,18 +1505,23 @@ function generateReport() {
   let start = ref,
     end = ref;
   if (reportRange === "week") {
-    let d = new Date(ref + "T12:00:00");
+    const d = new Date(ref + "T12:00:00");
     d.setDate(d.getDate() - 6);
     start = date(d);
   }
   if (reportRange === "month") {
-    start = ref.slice(0, 7) + "-01";
-    end = date(new Date(+ref.slice(0, 4), +ref.slice(5, 7), 0));
+    const d = new Date(ref + "T12:00:00");
+    d.setDate(d.getDate() - 29);
+    start = date(d);
   }
   const hs = state.history.filter((h) => h.date >= start && h.date <= end);
-  let text = `# Routine — Relatório\nPeríodo: ${start} a ${end}\nPerfil: ${state.profile.height.toFixed(2)} m | Peso atual: ${state.profile.weightKnown === false ? "Não informado" : state.profile.weight + " kg"}\nPercepções gerais atuais: ${state.profile.notes || "Não registradas"}\n\n## Treinos (${hs.length})\n`;
+  const hMeters = normalizeHeightMeters(state.profile.height);
+  let text = `# Routine — Relatório\nPeríodo: ${fmtDateBr(start)} a ${fmtDateBr(end)}\nPerfil: ${hMeters.toFixed(2)} m | Peso atual: ${state.profile.weightKnown === false ? "Não informado" : state.profile.weight + " kg"}\nPercepções gerais atuais: ${state.profile.notes || "Não registradas"}\n\n## Treinos (${hs.length})\n`;
   for (const h of hs) {
-    text += `\n### ${h.date} — ${h.workout.name} (${h.cycleName})\n`;
+    const timeStr = fmtTimeOfDay(h.started);
+    const durStr = fmtDurationHuman(h.duration);
+    const stamp = timeStr ? `${fmtDateBr(h.date)} · ${timeStr} (${durStr})` : `${fmtDateBr(h.date)} (${durStr})`;
+    text += `\n### ${stamp} — ${h.workout.name} (${h.cycleName})\n`;
     for (const e of h.results)
       text += `- ${e.block} / ${e.name}: série ${e.series}, realizado ${e.actual} ${e.type === "time" ? "s" : "reps"} vs meta ${e.target}; descanso planejado ${e.rest}s${e.estimated ? " [ESTIMATIVA — revisar repetições]" : ""}\n`;
     text += `Observações: ${h.notes || "Sem observações"}\n`;
@@ -1174,22 +1532,61 @@ function generateReport() {
     .filter(([d]) => d >= start && d <= end)
     .sort();
   for (const [d, v] of entries) {
-    text += `\n### ${d}${v.status === "draft" ? " — Rascunho (dia em preenchimento)" : ""}\n`;
+    text += `\n### ${fmtDateBr(d)}${v.status === "draft" ? " — Rascunho (dia em preenchimento)" : ""}\n`;
     for (const m of meals)
       text += `- ${m}: ${v.meals?.[m] || "Não registrado"}\n`;
     for (const [gid, name] of Object.entries(v.goalNames || {}))
       text += `- [${v.checks?.[gid] ? "x" : " "}] ${name}\n`;
   }
   if (!entries.length) text += "Nenhuma refeição registrada.\n";
+  const hyd = state.hydration || {};
+  const hydGoal = Number.isInteger(hyd.goalMl) && hyd.goalMl >= 250 ? hyd.goalMl : 3000;
+  const hydDays = Object.entries(hyd.days || {})
+    .filter(([d, v]) => d >= start && d <= end && (Number(v?.totalMl) || 0) > 0)
+    .sort();
+  text += "\n## Hidratação\n";
+  if (hydDays.length) {
+    const avgMl = Math.round(hydDays.reduce((n, [, v]) => n + (Number(v.totalMl) || 0), 0) / hydDays.length);
+    const met = hydDays.filter(([, v]) => (Number(v.totalMl) || 0) >= hydGoal).length;
+    text += `Meta diária: ${formatMlBr(hydGoal)} | Média nos dias registrados: ${formatMlBr(avgMl)} | Metas batidas: ${met}/${hydDays.length} dias\n`;
+    for (const [d, v] of hydDays) {
+      const pct = Math.round(((Number(v.totalMl) || 0) * 100) / hydGoal);
+      text += `- ${fmtDateBr(d)}: ${formatMlBr(v.totalMl)} / ${formatMlBr(hydGoal)} (${pct}%)\n`;
+    }
+  } else {
+    text += "Nenhum registro de água no período.\n";
+  }
   text += "\n## Registros de peso no período\n";
   text +=
     state.profile.weights
       .filter((w) => w.date >= start && w.date <= end)
-      .map((w) => `- ${w.date}: ${w.weight} kg; ${w.notes}`)
+      .map((w) => `- ${fmtDateBr(w.date)}: ${w.weight} kg; ${w.notes}`)
       .join("\n") || "Nenhum registro.";
   text += reportComparison(start, end);
   $("#reportText").value = text;
   renderReportOverview(text, { start, end, history: hs, entries });
+}
+function downloadReport(ext = "md") {
+  const safeExt = ext === "txt" ? "txt" : "md";
+  const content = $("#reportText")?.value || "";
+  if (!content) return toast("Gere o relatório antes de baixar.");
+  const rangeTag = reportRange === "day" ? "1d" : reportRange === "month" ? "30d" : "7d";
+  const dateTag = fmtDateBr($("#reportDate")?.value || date()).replaceAll("/", "-");
+  const filename = `routine-relatorio-${rangeTag}-${dateTag}.${safeExt}`;
+  if (typeof URL?.createObjectURL === "function") {
+    const blob = new Blob([content], { type: safeExt === "md" ? "text/markdown;charset=utf-8" : "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`Arquivo ${filename} baixado.`);
+  } else {
+    copyReport();
+  }
 }
 async function copyReport() {
   try {
@@ -1233,6 +1630,7 @@ if (window.RoutineAccess)
     try {
       Promise.resolve(wake?.release?.()).catch(() => {});
     } catch {}
+    if (typeof cleanupTimerPiP === "function") cleanupTimerPiP();
     connected = false;
   };
 (async () => {
@@ -1272,7 +1670,9 @@ if (window.RoutineAccess)
         4500,
       );
     } else cache.remove("session");
+    window.RoutineBoot?.step?.("abrindo interface...");
     render();
+    window.RoutineBoot?.done?.();
     if (session) {
       lock();
       restoreTraining(recovered.timer);
@@ -1398,6 +1798,7 @@ if (window.RoutineAccess)
       welcomeRoutine();
     window.RoutineDiagnostics?.ready();
   } catch (e) {
+    window.RoutineBoot?.done?.();
     if (window.RoutineAccess?.locked) return;
     window.RoutineDiagnostics?.record("R-INIT-001", "startup");
     $("#app").innerHTML =

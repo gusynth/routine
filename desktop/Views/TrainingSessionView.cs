@@ -52,6 +52,9 @@ public sealed class TrainingSessionView : UserControl
     private TextBox? _repsInput;
     private TextBox? _notesInput;
 
+    private int _lastPaintedSec = -1;
+    private int _lastPaintedLit = -1;
+
     public TrainingSessionView(
         RoutineApiClient api,
         WorkoutData workout,
@@ -71,6 +74,7 @@ public sealed class TrainingSessionView : UserControl
 
         _tickTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         _tickTimer.Tick += OnTimerTick;
+        Unloaded += (_, _) => _tickTimer.Stop();
         Focusable = true;
         PreviewKeyDown += OnSessionKeyDown;
 
@@ -191,22 +195,51 @@ public sealed class TrainingSessionView : UserControl
     private void UpdateTimerVisuals()
     {
         var ceilSec = (int)Math.Ceiling(_remainingSec);
-        if (_clockText is not null)
+        var ratio = Math.Clamp(_remainingSec / Math.Max(1, _totalTimerSec), 0, 1);
+        var lit = _timerSegments.Count > 0 ? (int)Math.Ceiling(ratio * _timerSegments.Count) : 0;
+
+        if (ceilSec != _lastPaintedSec)
         {
-            _clockText.Text = TrainingEngine.FormatSeconds(ceilSec);
-            if (ceilSec is 3 or 2 or 1)
-                _clockText.Foreground = UiFactory.Brush("WarnBrush");
-            else
-                _clockText.Foreground = _phase == Phase.Rest ? UiFactory.Brush("TextBrush") : UiFactory.Brush("AccentBrush");
+            _lastPaintedSec = ceilSec;
+            if (_clockText is not null)
+            {
+                _clockText.Text = TrainingEngine.FormatSeconds(ceilSec);
+                if (ceilSec is 3 or 2 or 1)
+                    _clockText.Foreground = UiFactory.Brush("WarnBrush");
+                else
+                    _clockText.Foreground = _phase == Phase.Rest ? UiFactory.Brush("TextBrush") : UiFactory.Brush("AccentBrush");
+
+                if (!_timerPaused && !_api.Preferences.ReducedMotion)
+                {
+                    if (_clockText.RenderTransform is not System.Windows.Media.ScaleTransform st)
+                    {
+                        st = new System.Windows.Media.ScaleTransform(1, 1);
+                        _clockText.RenderTransformOrigin = new Point(0.5, 0.5);
+                        _clockText.RenderTransform = st;
+                    }
+                    var peak = ceilSec is 3 or 2 or 1 ? 1.07 : 1.04;
+                    var pulse = new System.Windows.Media.Animation.DoubleAnimation(peak, 1.0, TimeSpan.FromMilliseconds(140))
+                    {
+                        EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut }
+                    };
+                    st.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, pulse);
+                    st.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, pulse.Clone());
+                }
+            }
+            if (_activeFocusCard is not null)
+            {
+                if (ceilSec is 3 or 2 or 1)
+                    _activeFocusCard.BorderBrush = UiFactory.Brush("WarnBrush");
+                else if (ceilSec is 5 or 4)
+                    _activeFocusCard.BorderBrush = UiFactory.Brush("AccentBrush");
+                else
+                    _activeFocusCard.BorderBrush = UiFactory.Brush("EdgeStrongBrush");
+            }
         }
-        if (_activeFocusCard is not null && ceilSec is 3 or 2 or 1)
+
+        if (_timerSegments.Count > 0 && (lit != _lastPaintedLit || ceilSec <= 3))
         {
-            _activeFocusCard.BorderBrush = UiFactory.Brush("WarnBrush");
-        }
-        if (_timerSegments.Count > 0)
-        {
-            var ratio = Math.Clamp(_remainingSec / Math.Max(1, _totalTimerSec), 0, 1);
-            var lit = (int)Math.Ceiling(ratio * _timerSegments.Count);
+            _lastPaintedLit = lit;
             var fillBrush = ceilSec is 3 or 2 or 1 ? UiFactory.Brush("WarnBrush") : UiFactory.Brush("AccentBrush");
             for (var i = 0; i < _timerSegments.Count; i++)
                 _timerSegments[i].Background = i < lit ? fillBrush : UiFactory.Brush("BgBrush");
@@ -468,7 +501,8 @@ public sealed class TrainingSessionView : UserControl
             if (isRest)
             {
                 var minus = UiFactory.CreateButton("-15s", () => { _remainingSec = Math.Max(0, _remainingSec - 15); Render(); });
-                var plus = UiFactory.CreateButton("+15s", () => { _remainingSec += 15; Render(); });
+                var plus = UiFactory.CreateButton("+15s", () => { _remainingSec += 15; _totalTimerSec = Math.Max(_totalTimerSec, _remainingSec); Render(); });
+                var plus30 = UiFactory.CreateButton("+30s", () => { _remainingSec += 30; _totalTimerSec = Math.Max(_totalTimerSec, _remainingSec); Render(); });
                 var skip = UiFactory.CreateButton("pular descanso →", () =>
                 {
                     _tickTimer.Stop();
@@ -477,9 +511,11 @@ public sealed class TrainingSessionView : UserControl
                 }, "PrimaryButtonStyle");
                 minus.Margin = new Thickness(8, 0, 0, 0);
                 plus.Margin = new Thickness(8, 0, 0, 0);
+                plus30.Margin = new Thickness(8, 0, 0, 0);
                 skip.Margin = new Thickness(8, 0, 0, 0);
                 controls.Children.Add(minus);
                 controls.Children.Add(plus);
+                controls.Children.Add(plus30);
                 controls.Children.Add(skip);
             }
             else

@@ -6,8 +6,10 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Routine.Setup</AssemblyName>
-    <Version>1.1.1</Version>
+    <Version>1.2.0</Version>
     <ApplicationIcon>../assets/routine.ico</ApplicationIcon>
+    <SatelliteResourceLanguages>pt-BR;en</SatelliteResourceLanguages>
+    <DefineConstants>$(DefineConstants);ROUTINE_SETUP_STANDALONE</DefineConstants>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
@@ -18,8 +20,8 @@
     <Resource Include="../assets/fonts/Jersey15-Regular.ttf" Link="Fonts/Jersey15-Regular.ttf" />
     <Resource Include="../assets/fonts/JetBrainsMono-Regular.ttf" Link="Fonts/JetBrainsMono-Regular.ttf" />
     <Resource Include="../assets/fonts/JetBrainsMono-Bold.ttf" Link="Fonts/JetBrainsMono-Bold.ttf" />
-    <Resource Include="../assets/routine.png" Link="Art/routine.png" />
-    <Resource Include="../assets/routine.ico" Link="Art/routine.ico" />
+    <Resource Include="../assets/routine.png" Link="Assets/routine.png" />
+    <Resource Include="../assets/routine.ico" Link="Assets/routine.ico" />
     <EmbeddedResource Include="$(PayloadPath)" LogicalName="Routine.Payload.zip" Condition="'$(PayloadPath)' != ''" />
     <Compile Remove="tests/**/*.cs;preview/**/*.cs;WebSetupWindow.cs;WebSetupOperations.cs" />
   </ItemGroup>

@@ -235,6 +235,31 @@ const trayIcoPngs = [16, 32].map((size) => ({
   buf: rasterizeGridPng(TRAY_R_16, size, { outline: true }),
 }));
 
+function rasterizeCenteredPlaquePng(size, innerSize) {
+  const rgba = Buffer.alloc(size * size * 4);
+  const margin = Math.floor((size - innerSize) / 2);
+  const gSize = PLAQUE_ICON_20.length;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      let ch = "K";
+      const ix = x - margin;
+      const iy = y - margin;
+      if (ix >= 0 && ix < innerSize && iy >= 0 && iy < innerSize) {
+        const gx = Math.floor((ix * gSize) / innerSize);
+        const gy = Math.floor((iy * gSize) / innerSize);
+        ch = PLAQUE_ICON_20[gy][gx];
+      }
+      const [r, g, b, a] = PALETTE[ch] ?? PALETTE.K;
+      const offset = (y * size + x) * 4;
+      rgba[offset] = r;
+      rgba[offset + 1] = g;
+      rgba[offset + 2] = b;
+      rgba[offset + 3] = a;
+    }
+  }
+  return encodePng(size, size, rgba);
+}
+
 const svgBuf = Buffer.from(buildPixelSvg(), "utf8");
 writeOut("assets/routine.ico", encodeIco(appIcoPngs));
 writeOut("assets/routine-tray.ico", encodeIco(trayIcoPngs));
@@ -242,6 +267,8 @@ writeOut("assets/routine.png", rasterizeGridPng(PLAQUE_ICON_20, 256));
 writeOut("assets/routine.svg", svgBuf);
 writeOut("assets/tray-light.png", rasterizeGridPng(TRAY_R_16, 64, { outline: true }));
 writeOut("public/brand/apple-touch-icon.png", rasterizeGridPng(PLAQUE_ICON_20, 180));
+writeOut("public/brand/icon-192.png", rasterizeCenteredPlaquePng(192, 160));
+writeOut("public/brand/icon-512.png", rasterizeCenteredPlaquePng(512, 440));
 writeOut("public/brand/routine-symbol.svg", svgBuf);
 
 console.log("Generated Routine 16-bit gothic R assets (Krono-framed).");

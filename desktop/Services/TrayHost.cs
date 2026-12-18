@@ -7,7 +7,8 @@ namespace RoutineDesktop.Services;
 
 /// <summary>
 /// Ícone nativo na bandeja do Windows via Shell_NotifyIconW (sem depender de WinForms).
-/// Permite modo "somente celular" mantendo o servidor Node ativo em segundo plano.
+/// Clique esquerdo ou direito dispara PopupRequested para o mini-painel 16-bit interativo;
+/// duplo clique dispara OpenRequested para restaurar a janela principal.
 /// </summary>
 public sealed class TrayHost : IDisposable
 {
@@ -16,22 +17,19 @@ public sealed class TrayHost : IDisposable
     private const uint NifIcon = 0x02;
     private const uint NifTip = 0x04;
     private const uint NimAdd = 0x00;
+    private const uint NimModify = 0x01;
     private const uint NimDelete = 0x02;
     private const uint WmLButtonUp = 0x0202;
     private const uint WmRButtonUp = 0x0205;
     private const uint WmLButtonDblClk = 0x0203;
-    private const uint TpmReturnCmd = 0x0100;
-    private const uint TpmRightButton = 0x0002;
-    private const uint MfString = 0x0000;
-    private const uint MfSeparator = 0x0800;
 
     private readonly HwndSource _source;
     private IntPtr _iconHandle;
     private bool _added;
+    private long _lastDblClickTick;
 
+    public event Action<int, int>? PopupRequested;
     public event Action? OpenRequested;
-    public event Action? MobileTabRequested;
-    public event Action? ExitRequested;
 
     public TrayHost()
     {
@@ -62,47 +60,44 @@ public sealed class TrayHost : IDisposable
         _added = Shell_NotifyIconW(NimAdd, ref data);
     }
 
+    public void SetToolTip(string tip)
+    {
+        if (!_added) return;
+        var data = new NOTIFYICONDATA
+        {
+            cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATA>(),
+            hWnd = _source.Handle,
+            uID = 1,
+            uFlags = NifTip,
+            szTip = tip
+        };
+        Shell_NotifyIconW(NimModify, ref data);
+    }
+
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (msg == WmTray)
         {
             var evt = (uint)(lParam.ToInt64() & 0xFFFF);
-            if (evt == WmLButtonUp || evt == WmLButtonDblClk)
+            if (evt == WmLButtonDblClk)
             {
+                _lastDblClickTick = Environment.TickCount64;
                 OpenRequested?.Invoke();
                 handled = true;
             }
-            else if (evt == WmRButtonUp)
+            else if (evt == WmLButtonUp || evt == WmRButtonUp)
             {
-                ShowContextMenu();
+                if (evt == WmLButtonUp && Environment.TickCount64 - _lastDblClickTick < 320)
+                {
+                    handled = true;
+                    return IntPtr.Zero;
+                }
+                GetCursorPos(out var pt);
+                PopupRequested?.Invoke(pt.X, pt.Y);
                 handled = true;
             }
         }
         return IntPtr.Zero;
-    }
-
-    private void ShowContextMenu()
-    {
-        var menu = CreatePopupMenu();
-        if (menu == IntPtr.Zero) return;
-        try
-        {
-            AppendMenuW(menu, MfString, 1, "abrir routine");
-            AppendMenuW(menu, MfString, 2, "usar no celular (qr)");
-            AppendMenuW(menu, MfSeparator, 0, null);
-            AppendMenuW(menu, MfString, 3, "encerrar routine");
-
-            GetCursorPos(out var pt);
-            SetForegroundWindow(_source.Handle);
-            var cmd = TrackPopupMenuEx(menu, TpmReturnCmd | TpmRightButton, pt.X, pt.Y, _source.Handle, IntPtr.Zero);
-            if (cmd == 1) OpenRequested?.Invoke();
-            else if (cmd == 2) MobileTabRequested?.Invoke();
-            else if (cmd == 3) ExitRequested?.Invoke();
-        }
-        finally
-        {
-            DestroyMenu(menu);
-        }
     }
 
     private static IntPtr LoadTrayIcon()
@@ -164,22 +159,7 @@ public sealed class TrayHost : IDisposable
     private static extern bool Shell_NotifyIconW(uint dwMessage, ref NOTIFYICONDATA lpData);
 
     [DllImport("user32.dll")]
-    private static extern IntPtr CreatePopupMenu();
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern bool AppendMenuW(IntPtr hMenu, uint uFlags, uint uIDNewItem, string? lpNewItem);
-
-    [DllImport("user32.dll")]
-    private static extern uint TrackPopupMenuEx(IntPtr hmenu, uint fuFlags, int x, int y, IntPtr hwnd, IntPtr lptpm);
-
-    [DllImport("user32.dll")]
-    private static extern bool DestroyMenu(IntPtr hMenu);
-
-    [DllImport("user32.dll")]
     private static extern bool GetCursorPos(out POINT lpPoint);
-
-    [DllImport("user32.dll")]
-    private static extern bool SetForegroundWindow(IntPtr hWnd);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr LoadImageW(IntPtr hinst, string name, uint type, int cx, int cy, uint fuLoad);

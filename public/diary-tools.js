@@ -108,6 +108,9 @@ function enhanceDiary() {
   while (form.firstElementChild !== mealGrid)
     calendar.append(form.firstElementChild);
   while (form.firstElementChild) entries.append(form.firstElementChild);
+  if (typeof hydrationWidgetMarkup === "function") {
+    calendar.insertAdjacentHTML("beforeend", hydrationWidgetMarkup(mealDate, true));
+  }
   form.append(calendar, entries);
   $("#app").insertAdjacentHTML("beforeend", aiExplanation());
   if (diaryDirty) scheduleDiaryAutosave();
@@ -158,8 +161,11 @@ function chooseFavorite(index) {
 }
 function previewMeal(index, text, source) {
   const day = mealDate;
+  const sourceLabel = /^\d{4}-\d{2}-\d{2}$/.test(String(source || ""))
+    ? source.split("-").reverse().join("/")
+    : source;
   openModal(
-    `<h2>Conferir refeição</h2><p class="footnote">${esc(source)} → ${esc(meals[index])}. Substitui apenas esta refeição; o restante do dia será preservado.</p><label>Texto atual</label><p class="backup-preview">${esc($("#meal" + index).value || "Em branco")}</p><label>Texto a usar</label><p class="backup-preview">${esc(text)}</p><div class="timeractions"><button class="btn" onclick="closeModal()">Voltar</button><button class="btn primary" id="applyMeal">Usar nesta refeição</button></div>`,
+    `<h2>Conferir refeição</h2><p class="footnote">${esc(sourceLabel)} → ${esc(meals[index])}. Substitui apenas esta refeição; o restante do dia será preservado.</p><label>Texto atual</label><p class="backup-preview">${esc($("#meal" + index).value || "Em branco")}</p><label>Texto a usar</label><p class="backup-preview">${esc(text)}</p><div class="timeractions"><button class="btn" onclick="closeModal()">Voltar</button><button class="btn primary" id="applyMeal">Usar nesta refeição</button></div>`,
   );
   $("#applyMeal").onclick = () => {
     if (mealDate !== day || !$("#meal" + index))

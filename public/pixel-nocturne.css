@@ -237,6 +237,71 @@ body {
   overflow-x: hidden;
 }
 
+kbd,
+code,
+pre {
+  font-family: var(--font-mono) !important;
+}
+
+.home-layout,
+.daily-lanes,
+.training-hero,
+.cycle-panel {
+  animation: none !important;
+}
+
+.card,
+.hydration-card,
+.cycle-panel,
+.training-hero {
+  contain: layout style;
+}
+
+.badge-grid {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
+}
+
+/* Transição suave ao trocar tema + varredura phosphor */
+body.theme-transitioning,
+body.theme-transitioning .topbar,
+body.theme-transitioning .card,
+body.theme-transitioning .settings-surface,
+body.theme-transitioning aside#sidebar,
+body.theme-transitioning #nav,
+body.theme-transitioning .btn {
+  transition: background-color 180ms ease-out, border-color 180ms ease-out, color 160ms ease-out !important;
+}
+
+#themeSweepBeam {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 22px;
+  pointer-events: none;
+  z-index: 9999;
+  opacity: 0;
+  background: linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--sweep-accent, var(--accent)) 28%, transparent) 85%, var(--sweep-accent, var(--accent)) 86%, var(--sweep-accent, var(--accent)) 100%);
+  will-change: transform, opacity;
+}
+#themeSweepBeam.sweeping-a {
+  animation: phosphorThemeSweepA 260ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+#themeSweepBeam.sweeping-b {
+  animation: phosphorThemeSweepB 260ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+@keyframes phosphorThemeSweepA {
+  0% { transform: translateY(-24px); opacity: 0.95; }
+  85% { opacity: 0.95; }
+  100% { transform: translateY(100vh); opacity: 0; }
+}
+@keyframes phosphorThemeSweepB {
+  0% { transform: translateY(-24px); opacity: 0.95; }
+  85% { opacity: 0.95; }
+  100% { transform: translateY(100vh); opacity: 0; }
+}
+
 *,
 *::before,
 *::after {
@@ -366,67 +431,70 @@ details > summary::after {
 }
 
 /* ==========================================================================
-   Motion "Pocket Kinetic" — Fluido, Direcional e Tátil no Mobile
+   Motion "Terminal Reveal" — Cortina CRT de Terminal para Abas e Sub-abas
    ========================================================================== */
-#app.page-enter[data-nav-dir="forward"] {
-  animation: pocketSlideForward 240ms cubic-bezier(0.22, 1, 0.36, 1) both !important;
+#app.page-enter-a[data-nav-dir="forward"],
+#app.page-enter-a[data-nav-dir="back"],
+#app.page-enter-a[data-nav-dir="neutral"],
+#app.page-enter-a {
+  animation: terminalRevealA 290ms cubic-bezier(0.16, 1, 0.3, 1) both !important;
 }
-#app.page-enter[data-nav-dir="back"] {
-  animation: pocketSlideBack 240ms cubic-bezier(0.22, 1, 0.36, 1) both !important;
-}
-#app.page-enter[data-nav-dir="neutral"],
-#app.page-enter {
-  animation: pocketEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both !important;
-}
-.kinetic-item {
-  animation: cardRise 260ms cubic-bezier(0.22, 1, 0.36, 1) var(--stagger, 0ms) both !important;
-}
-.kinetic-pulse {
-  animation: kineticPulse 220ms cubic-bezier(0.22, 1, 0.36, 1) both !important;
-}
-#nav button.active.dock-pop b {
-  animation: dockBounce 280ms cubic-bezier(0.22, 1, 0.36, 1) both !important;
+#app.page-enter-b[data-nav-dir="forward"],
+#app.page-enter-b[data-nav-dir="back"],
+#app.page-enter-b[data-nav-dir="neutral"],
+#app.page-enter-b {
+  animation: terminalRevealB 290ms cubic-bezier(0.16, 1, 0.3, 1) both !important;
 }
 
-@keyframes pocketSlideForward {
-  from {
-    opacity: 0;
-    transform: translateX(18px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
+#profileSubContent.subtab-enter-a[data-sub-dir="forward"] {
+  animation: subtabRevealForwardA 260ms cubic-bezier(0.16, 1, 0.3, 1) both !important;
 }
-@keyframes pocketSlideBack {
-  from {
-    opacity: 0;
-    transform: translateX(-18px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
+#profileSubContent.subtab-enter-b[data-sub-dir="forward"] {
+  animation: subtabRevealForwardB 260ms cubic-bezier(0.16, 1, 0.3, 1) both !important;
 }
-@keyframes pocketEnter {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+#profileSubContent.subtab-enter-a[data-sub-dir="back"] {
+  animation: subtabRevealBackA 260ms cubic-bezier(0.16, 1, 0.3, 1) both !important;
 }
-@keyframes cardRise {
-  from {
-    opacity: 0;
-    transform: translateY(10px) scale(0.99);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
+#profileSubContent.subtab-enter-b[data-sub-dir="back"] {
+  animation: subtabRevealBackB 260ms cubic-bezier(0.16, 1, 0.3, 1) both !important;
+}
+#profileSubContent.subtab-enter-a[data-sub-dir="neutral"] {
+  animation: terminalRevealA 240ms cubic-bezier(0.16, 1, 0.3, 1) both !important;
+}
+#profileSubContent.subtab-enter-b[data-sub-dir="neutral"] {
+  animation: terminalRevealB 240ms cubic-bezier(0.16, 1, 0.3, 1) both !important;
+}
+
+.kinetic-pulse {
+  animation: kineticPulse 200ms cubic-bezier(0.16, 1, 0.3, 1) both !important;
+}
+#nav button.active.dock-pop b {
+  animation: dockBounce 260ms cubic-bezier(0.16, 1, 0.3, 1) both !important;
+}
+
+@keyframes terminalRevealA {
+  0% { clip-path: inset(0 0 90% 0); transform: translateY(6px); }
+  100% { clip-path: inset(0 0 0% 0); transform: translateY(0); }
+}
+@keyframes terminalRevealB {
+  0% { clip-path: inset(0 0 90% 0); transform: translateY(6px); }
+  100% { clip-path: inset(0 0 0% 0); transform: translateY(0); }
+}
+@keyframes subtabRevealForwardA {
+  0% { clip-path: inset(0 0 88% 0); transform: translate(10px, 4px); }
+  100% { clip-path: inset(0 0 0% 0); transform: translate(0, 0); }
+}
+@keyframes subtabRevealForwardB {
+  0% { clip-path: inset(0 0 88% 0); transform: translate(10px, 4px); }
+  100% { clip-path: inset(0 0 0% 0); transform: translate(0, 0); }
+}
+@keyframes subtabRevealBackA {
+  0% { clip-path: inset(0 0 88% 0); transform: translate(-10px, 4px); }
+  100% { clip-path: inset(0 0 0% 0); transform: translate(0, 0); }
+}
+@keyframes subtabRevealBackB {
+  0% { clip-path: inset(0 0 88% 0); transform: translate(-10px, 4px); }
+  100% { clip-path: inset(0 0 0% 0); transform: translate(0, 0); }
 }
 @keyframes kineticPulse {
   0% {
@@ -440,10 +508,10 @@ details > summary::after {
 }
 @keyframes dockBounce {
   0% {
-    transform: scale(0.82) translateY(3px);
+    transform: scale(0.84) translateY(3px);
   }
   55% {
-    transform: scale(1.14) translateY(-2px);
+    transform: scale(1.12) translateY(-2px);
   }
   100% {
     transform: scale(1) translateY(0);
@@ -454,11 +522,15 @@ details > summary::after {
   50% { opacity: 0.35; }
 }
 
-body.quiet-motion #app.page-enter,
-body.quiet-motion .kinetic-item,
+body.quiet-motion #app.page-enter-a,
+body.quiet-motion #app.page-enter-b,
+body.quiet-motion #profileSubContent.subtab-enter-a,
+body.quiet-motion #profileSubContent.subtab-enter-b,
 body.quiet-motion .kinetic-pulse,
-body.quiet-motion #nav button.active.dock-pop b {
+body.quiet-motion #nav button.active.dock-pop b,
+body.quiet-motion #themeSweepBeam {
   animation: none !important;
+  clip-path: none !important;
 }
 
 /* ==========================================================================
@@ -920,7 +992,46 @@ aside#sidebar,
   height: 100% !important;
 }
 
-/* Heatmap 28 dias — 100% da largura do card */
+/* Mobile Heatmap & Calendário Dom–Sáb + Escudos + Selos + Temas por Bloco + Boot */
+.mobile-heatmap-dows {
+  display: grid !important;
+  grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
+  gap: 5px !important;
+  width: 100% !important;
+  margin-bottom: 4px !important;
+}
+.mobile-heatmap-dow {
+  text-align: center !important;
+  font-size: 9.5px !important;
+  font-weight: 700 !important;
+  color: var(--secondary) !important;
+  letter-spacing: 0.04em !important;
+}
+.mobile-heatmap-cell.protected {
+  background: var(--warn-soft) !important;
+  border-color: var(--warn) !important;
+}
+.mobile-heatmap-cell.future {
+  background: transparent !important;
+  border: 1px dashed var(--border) !important;
+  opacity: 0.55 !important;
+}
+.reliquary-tier-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.reliquary-shield-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--warn);
+  background: var(--warn-soft);
+  border: 1px solid var(--warn);
+}
 .mobile-heatmap {
   display: block !important;
   width: 100% !important;
@@ -1449,6 +1560,36 @@ button.danger,
   color: var(--danger) !important;
 }
 
+.segmented-control {
+  display: grid !important;
+  grid-template-columns: 1fr 1fr !important;
+  gap: 8px !important;
+  padding: 5px !important;
+  background: var(--bg-deep) !important;
+  border: 1px solid var(--border-strong) !important;
+  margin-bottom: 12px !important;
+}
+.segmented-control button {
+  background: var(--bg-deep) !important;
+  border: 1px solid var(--border) !important;
+  color: var(--secondary) !important;
+  padding: 10px 10px !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  line-height: 1.25 !important;
+}
+.segmented-control button:hover {
+  border-color: var(--border-strong) !important;
+  color: var(--text) !important;
+}
+.segmented-control button[aria-pressed="true"] {
+  background: var(--accent-soft) !important;
+  border-color: var(--accent) !important;
+  color: var(--accent) !important;
+  font-weight: 700 !important;
+  box-shadow: inset 0 0 0 1px var(--accent) !important;
+}
+
 input,
 textarea,
 select,
@@ -1558,6 +1699,7 @@ button:focus-visible {
     top: auto !important;
     translate: none !important;
     transform: none !important;
+    contain: layout style paint;
     width: 100% !important;
     max-width: none !important;
     margin: 0 !important;
@@ -1578,11 +1720,21 @@ button:focus-visible {
     background: var(--surface) !important;
   }
 
-  #nav button:nth-child(4),
-  #nav button:nth-child(5),
-  #nav button:nth-child(6),
-  #nav button:nth-child(7) {
+  #nav .nav-sep,
+  #nav button[data-nav="profile"],
+  #nav button[data-nav="report"],
+  #nav button[data-nav="mobile"],
+  #nav button[data-nav="settings"] {
     display: none !important;
+  }
+
+  #nav .nav-label-full {
+    display: none !important;
+  }
+
+  #nav .nav-label-short {
+    display: block !important;
+    font-size: 10px !important;
   }
 
   #nav button {
@@ -1699,6 +1851,7 @@ body.quiet-motion dialog#modal::backdrop {
   border-right: 2px solid var(--accent);
 }
 .clock-stage {
+  position: relative;
   background: var(--bg-deep);
   border: 1px solid var(--border);
   padding: 16px 12px;
@@ -1714,7 +1867,43 @@ body.quiet-motion dialog#modal::backdrop {
   letter-spacing: 0.05em !important;
   font-variant-numeric: tabular-nums !important;
   margin: 0 !important;
+  display: inline-block;
   transition: color 140ms ease, transform 150ms ease !important;
+}
+.player .timer.tick-beat {
+  animation: timerTickBeat 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes timerTickBeat {
+  0% { transform: scale(1.045); }
+  100% { transform: scale(1); }
+}
+.timer-delta-flash {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  padding: 3px 7px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--bg-deep);
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  pointer-events: none;
+}
+.timer-delta-flash.pop {
+  animation: timerDeltaPop 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes timerDeltaPop {
+  0% { opacity: 0; transform: translateY(4px) scale(0.92); }
+  18% { opacity: 1; transform: translateY(0) scale(1); }
+  75% { opacity: 1; transform: translateY(-2px) scale(1); }
+  100% { opacity: 0; transform: translateY(-8px) scale(0.96); }
+}
+.player[data-alert="5s"] {
+  border-color: var(--accent) !important;
+}
+.player[data-alert="5s"] .clock-stage {
+  border-color: var(--accent);
 }
 .player[data-alert="3s"] {
   border-color: var(--warn) !important;
@@ -1729,7 +1918,160 @@ body.quiet-motion dialog#modal::backdrop {
 }
 .player[data-alert="3s"] .timer {
   color: var(--warn) !important;
-  transform: scale(1.05);
+  transform: scale(1.06);
+}
+.reps-stepper {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) 52px;
+  gap: 8px;
+  align-items: center;
+  margin: 6px 0 12px;
+}
+.reps-stepper .step-btn {
+  min-height: 46px !important;
+  padding: 0 !important;
+  font-size: 16px !important;
+  font-weight: 700 !important;
+}
+.reps-stepper input {
+  margin: 0 !important;
+  min-height: 46px !important;
+  text-align: center !important;
+  font-size: 20px !important;
+  font-weight: 700 !important;
+}
+.timer-mode-bar {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+.timer-mode-bar .btn.active {
+  border-color: var(--accent) !important;
+  background: var(--accent-soft) !important;
+  color: var(--accent) !important;
+}
+.mini-hud-exit {
+  display: none;
+  margin: 10px auto 0;
+}
+
+/* Modo Mini-HUD (1-toque ou automático na mini-janela flutuante da Xiaomi) */
+body.training-view.timer-mini-hud .topbar,
+body.training-view.timer-mini-hud #nav,
+body.training-view.timer-mini-hud .sidebar,
+body.training-view.timer-mini-hud .session-top,
+body.training-view.timer-mini-hud .session-progress,
+body.training-view.timer-mini-hud .transition-notice,
+body.training-view.timer-mini-hud .sequence-panel,
+body.training-view.timer-mini-hud .session-tools,
+body.training-view.timer-mini-hud .audio-controls,
+body.training-view.timer-mini-hud .previous-ref,
+body.training-view.timer-mini-hud .check,
+body.training-view.timer-mini-hud .rest-explanation,
+body.training-view.timer-mini-hud .player-subtitle,
+body.training-view.timer-mini-hud .timer-mode-bar,
+body.training-view.timer-mini-hud .circuit-route {
+  display: none !important;
+}
+body.training-view.timer-mini-hud #app,
+body.training-view.timer-mini-hud main,
+body.training-view.timer-mini-hud .content {
+  padding: 6px !important;
+  margin: 0 !important;
+  max-width: none !important;
+}
+body.training-view.timer-mini-hud .session {
+  min-height: calc(100dvh - 12px);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0 !important;
+  gap: 0 !important;
+}
+body.training-view.timer-mini-hud .player {
+  padding: 12px 10px !important;
+  width: 100%;
+}
+body.training-view.timer-mini-hud .player h1 {
+  font-size: clamp(1.3rem, 7vw, 1.9rem) !important;
+  margin: 4px 0 !important;
+  line-height: 1.05 !important;
+}
+body.training-view.timer-mini-hud .clock-stage {
+  margin: 8px 0 !important;
+  padding: 12px 6px !important;
+}
+body.training-view.timer-mini-hud .player .timer {
+  font-size: clamp(4.6rem, 29vw, 8.5rem) !important;
+  line-height: 0.86 !important;
+}
+body.training-view.timer-mini-hud .timer-segments {
+  gap: 2px;
+  margin-bottom: 8px;
+}
+body.training-view.timer-mini-hud .timer-segments i {
+  height: 9px;
+}
+body.training-view.timer-mini-hud .next-exercise {
+  padding: 6px 8px !important;
+  margin: 6px 0 8px !important;
+  font-size: 11px !important;
+}
+body.training-view.timer-mini-hud .timer-controls,
+body.training-view.timer-mini-hud .rest-adjust {
+  display: flex !important;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px !important;
+  margin: 4px 0 !important;
+}
+body.training-view.timer-mini-hud .timer-controls .btn,
+body.training-view.timer-mini-hud .rest-adjust .btn {
+  padding: 6px 8px !important;
+  min-height: 34px !important;
+  font-size: 11px !important;
+}
+body.training-view.timer-mini-hud .restart-timer {
+  display: none !important;
+}
+body.training-view.timer-mini-hud .mini-hud-exit {
+  display: inline-flex !important;
+}
+
+@media (max-width: 340px), (max-height: 460px) {
+  body.training-view .topbar,
+  body.training-view #nav,
+  body.training-view .sidebar,
+  body.training-view .session-top,
+  body.training-view .session-progress,
+  body.training-view .transition-notice,
+  body.training-view .sequence-panel,
+  body.training-view .session-tools,
+  body.training-view .audio-controls,
+  body.training-view .previous-ref,
+  body.training-view .check,
+  body.training-view .rest-explanation,
+  body.training-view .player-subtitle,
+  body.training-view .circuit-route {
+    display: none !important;
+  }
+  body.training-view .player {
+    padding: 10px 8px !important;
+  }
+  body.training-view .player h1 {
+    font-size: clamp(1.2rem, 7vw, 1.7rem) !important;
+  }
+  body.training-view .player .timer {
+    font-size: clamp(4rem, 29vw, 6.8rem) !important;
+  }
+  body.training-view .timer-segments i {
+    height: 8px;
+  }
+  body.training-view .restart-timer {
+    display: none !important;
+  }
 }
 .timer-ring {
   display: none !important;
@@ -1927,4 +2269,609 @@ svg.ui-icon,
 body.quiet-motion .notify-pill,
 body.quiet-motion .notify-dot {
   animation: none !important;
+}
+
+/* ==========================================================================
+   Performance Contain + Temas Dinâmicos por Treino/Bloco + Perfil & Selos + Boot
+   ========================================================================== */
+.card,
+.workout-library-card,
+.meal-card {
+  contain: layout style;
+}
+
+/* Temas dinâmicos por treino (Hero, Cards de Treino e Player Ativo) */
+.training-hero[style*="--workout-tint"] {
+  border-color: var(--workout-tint, var(--border-strong)) !important;
+}
+.training-hero[style*="--workout-tint"]::before,
+.training-hero[style*="--workout-tint"]::after {
+  border-color: var(--workout-tint, var(--accent));
+}
+.training-hero[style*="--workout-tint"] .pixel-preset-tag,
+.training-hero[style*="--workout-tint"] .hero-status-pill {
+  color: var(--workout-tint, var(--accent)) !important;
+  border-color: var(--workout-tint, var(--accent-dim)) !important;
+}
+.mobile-workout-pills button.active-pill {
+  background: var(--pill-tint, var(--accent)) !important;
+  border-color: var(--pill-tint, var(--accent)) !important;
+  color: var(--accent-ink) !important;
+}
+.workout-library-card {
+  border-left: 3px solid var(--workout-tint, var(--border-strong)) !important;
+}
+.workout-library-card .workout-index-tag {
+  color: var(--workout-tint, var(--accent)) !important;
+}
+.player {
+  border-top: 3px solid var(--workout-tint, var(--accent)) !important;
+}
+.block-tag[data-block="aquecimento"],
+.plan-block[data-block="aquecimento"] .block-label {
+  color: var(--warn) !important;
+  border-color: var(--warn) !important;
+  background: var(--warn-soft) !important;
+}
+.block-tag[data-block="forca"],
+.plan-block[data-block="forca"] .block-label {
+  color: var(--workout-tint, var(--accent)) !important;
+  border-color: var(--workout-tint, var(--accent-dim)) !important;
+  background: var(--accent-soft) !important;
+}
+.block-tag[data-block="finalizador"],
+.plan-block[data-block="finalizador"] .block-label {
+  color: var(--text) !important;
+  border-color: var(--border-strong) !important;
+  background: var(--bg-deep) !important;
+}
+.plan-block[data-block="aquecimento"] {
+  border-left: 3px solid var(--warn) !important;
+}
+.plan-block[data-block="forca"] {
+  border-left: 3px solid var(--accent) !important;
+}
+.plan-block[data-block="finalizador"] {
+  border-left: 3px solid var(--border-strong) !important;
+}
+
+/* Galeria de Perfil & Selos 16-bit */
+.profile-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.shield-slots {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 14px;
+}
+.shield-slot {
+  padding: 10px 12px;
+  background: var(--bg-deep);
+  border: 1px dashed var(--border-strong);
+  color: var(--secondary);
+  font-size: 12px;
+  text-align: center;
+  font-weight: 700;
+}
+.shield-slot.armed {
+  border-style: solid;
+  border-color: var(--warn);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.badge-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
+.badge-card {
+  display: flex;
+  gap: 12px;
+  padding: 12px;
+  background: var(--bg-deep);
+  border: 1px solid var(--border);
+  align-items: center;
+}
+.badge-card.unlocked {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.badge-card.unlocked.gold {
+  border-color: var(--warn);
+  background: var(--warn-soft);
+}
+.badge-card.locked .badge-icon-wrap {
+  opacity: 0.55;
+  color: var(--secondary);
+}
+.badge-icon-wrap {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  color: var(--accent);
+}
+.badge-card.unlocked.gold .badge-icon-wrap {
+  color: var(--warn);
+  border-color: var(--warn);
+}
+.badge-pixel-art {
+  width: 24px;
+  height: 24px;
+}
+.badge-body {
+  flex: 1;
+  min-width: 0;
+}
+.badge-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.badge-head b {
+  font-size: 13px;
+  color: var(--text);
+}
+.badge-status {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.badge-card.unlocked.gold .badge-status {
+  color: var(--warn);
+}
+.badge-card.locked .badge-status {
+  color: var(--secondary);
+}
+.badge-body p {
+  font-size: 11.5px;
+  color: var(--secondary);
+  margin: 4px 0 7px;
+  line-height: 1.35;
+}
+.badge-bar {
+  height: 6px !important;
+  margin: 0 !important;
+}
+
+/* Boot Splash 16-bit Real */
+.boot-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: var(--bg-deep);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  transition: opacity 170ms ease, transform 170ms ease;
+}
+.boot-splash[hidden] {
+  display: none !important;
+}
+.boot-splash.boot-leaving {
+  opacity: 0;
+  transform: scale(0.98);
+  pointer-events: none;
+}
+.boot-card {
+  width: min(360px, 100%);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  padding: 18px;
+  position: relative;
+}
+.boot-card::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  width: 8px;
+  height: 8px;
+  border-top: 2px solid var(--accent);
+  border-left: 2px solid var(--accent);
+}
+.boot-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.boot-title strong {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 1.8rem;
+  line-height: 0.9;
+  letter-spacing: 0.14em;
+  color: var(--text);
+}
+.boot-title small {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--accent);
+}
+.boot-log {
+  background: var(--bg-deep);
+  border: 1px solid var(--border);
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+.boot-log p {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text);
+}
+.boot-cursor {
+  color: var(--accent);
+  animation: notifyPulse 800ms steps(2) infinite;
+}
+.boot-bar {
+  height: 7px;
+  background: var(--bg-deep);
+  border: 1px solid var(--border-strong);
+  overflow: hidden;
+}
+.boot-bar i {
+  display: block;
+  height: 100%;
+  width: 20%;
+  background: var(--accent);
+  transition: width 160ms ease;
+}
+body.quiet-motion .boot-splash,
+body.quiet-motion .boot-cursor,
+body.quiet-motion .boot-bar i,
+body.quiet-motion .water-wave,
+body.quiet-motion .water-bubbles i {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* ==========================================================================
+   v1.2: Nav Sep, Hidratação Animada 16-bit, Monstrinhos 32-bit, Evolução PR
+   ========================================================================== */
+#nav .nav-sep {
+  display: block;
+  height: 1px;
+  background: var(--border);
+  margin: 8px 6px;
+}
+
+.profile-subtabs {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  width: 100%;
+  margin: 0 0 18px !important;
+}
+
+.badge-icon-wrap.sprite-wrap {
+  width: 56px;
+  height: 56px;
+  background: var(--bg);
+}
+
+.badge-card.locked .badge-icon-wrap.sprite-wrap {
+  opacity: 0.88;
+}
+
+.badge-sprite {
+  width: 48px;
+  height: 48px;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  object-fit: contain;
+  display: block;
+}
+
+.meal-opt-tag {
+  color: var(--secondary);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+/* Hidratação Animada 16-bit */
+.hydration-card.goal-met {
+  border-color: var(--accent) !important;
+}
+.hydration-card.compact {
+  margin-top: 14px;
+}
+.water-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.water-cfg-btn {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 6px !important;
+  min-height: 24px !important;
+}
+.water-pct-tag {
+  color: #7dd3fc;
+  border-color: #0284c7;
+  background: rgba(2, 132, 199, 0.14);
+}
+.hydration-card.goal-met .water-pct-tag {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.water-layout {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  margin-top: 10px;
+}
+.water-tank {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.water-cap {
+  width: 26px;
+  height: 8px;
+  background: var(--surface-2, var(--surface));
+  border: 2px solid var(--border-strong);
+  border-bottom: 0;
+}
+.water-body {
+  position: relative;
+  width: 56px;
+  height: 84px;
+  background: var(--bg-deep);
+  border: 2px solid var(--border-strong);
+  overflow: hidden;
+}
+.hydration-card.compact .water-cap {
+  width: 20px;
+  height: 6px;
+}
+.hydration-card.compact .water-body {
+  width: 42px;
+  height: 62px;
+}
+.hydration-card.goal-met .water-body {
+  border-color: var(--accent);
+}
+.water-fill {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  transform: translateY(var(--water-offset, 100%));
+  background: linear-gradient(180deg, #22b8f0 0%, #0e74b8 100%);
+  transition: transform 440ms cubic-bezier(0.18, 0.89, 0.32, 1.08);
+  will-change: transform;
+  overflow: hidden;
+}
+.hydration-card.water-splash .water-tank {
+  animation: waterTankPulse 320ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.hydration-card.water-splash .water-fill {
+  filter: brightness(1.25);
+}
+.hydration-card.water-splash .water-wave {
+  animation: waterWaveSlide 0.55s steps(8) infinite;
+}
+.water-pct-tag.pct-pop {
+  animation: waterPctPop 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.water-wave {
+  position: absolute;
+  top: 0;
+  left: -100%;
+  width: 200%;
+  height: 4px;
+  background: repeating-linear-gradient(
+    90deg,
+    #93e9ff 0 8px,
+    #38bdf8 8px 16px
+  );
+  animation: waterWaveSlide 1.8s steps(8) infinite;
+}
+.water-bubbles i {
+  position: absolute;
+  bottom: 4px;
+  width: 3px;
+  height: 3px;
+  background: #e0f9ff;
+  animation: waterBubbleRise 2.2s steps(6) infinite;
+}
+.water-bubbles i:nth-child(1) {
+  left: 22%;
+  animation-delay: 0s;
+}
+.water-bubbles i:nth-child(2) {
+  left: 54%;
+  animation-delay: 0.7s;
+}
+.water-bubbles i:nth-child(3) {
+  left: 74%;
+  animation-delay: 1.3s;
+}
+.water-ticks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.water-ticks i {
+  position: absolute;
+  left: 0;
+  width: 6px;
+  height: 1px;
+  background: var(--border-strong);
+}
+.water-ticks i:nth-child(1) { top: 25%; }
+.water-ticks i:nth-child(2) { top: 50%; }
+.water-ticks i:nth-child(3) { top: 75%; }
+.water-info {
+  flex: 1;
+  min-width: 0;
+}
+.water-amount {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.water-amount strong {
+  font-family: var(--font-display);
+  font-size: 32px;
+  line-height: 1;
+  color: var(--text);
+}
+.hydration-card.compact .water-amount strong {
+  font-size: 24px;
+}
+.water-amount span {
+  font-size: 13px;
+  color: var(--secondary);
+}
+.water-sub {
+  margin: 4px 0 8px;
+  font-size: 12px;
+  color: var(--secondary);
+}
+.water-segments {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(6px, 1fr));
+  gap: 3px;
+  margin-bottom: 10px;
+}
+.water-segments i {
+  display: block;
+  height: 7px;
+  background: var(--bg-deep);
+  border: 1px solid var(--border);
+  transition: background-color 180ms ease-out, border-color 180ms ease-out;
+}
+.water-segments i.lit {
+  background: #22b8f0;
+  border-color: #0e74b8;
+}
+.water-segments i.lit.lit-pop {
+  animation: waterSegPop 280ms cubic-bezier(0.16, 1, 0.3, 1) var(--seg-delay, 0ms) both;
+}
+.hydration-card.goal-met .water-segments i.lit {
+  background: var(--accent);
+  border-color: var(--accent-dim);
+}
+.water-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 6px;
+  align-items: stretch;
+}
+.water-undo-btn {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 10px !important;
+}
+.diary-goals-reminder {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  background: rgba(247, 198, 94, 0.12);
+  border: 1px solid #f7c65e;
+  color: #f7c65e;
+  font-size: 12px;
+}
+.diary-goals-modal-list {
+  margin: 12px 0 16px;
+}
+.water-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.water-quick-chips {
+  margin: 10px 0 14px;
+}
+
+@keyframes waterWaveSlide {
+  from { transform: translateX(0); }
+  to { transform: translateX(50%); }
+}
+@keyframes waterBubbleRise {
+  0% { transform: translateY(0); opacity: 0.9; }
+  80% { opacity: 0.9; }
+  100% { transform: translateY(-64px); opacity: 0; }
+}
+@keyframes waterSegPop {
+  0% { transform: translateY(0); background: #93e9ff; border-color: #93e9ff; }
+  45% { transform: translateY(-2px); background: #93e9ff; border-color: #38bdf8; }
+  100% { transform: translateY(0); }
+}
+@keyframes waterTankPulse {
+  0% { transform: scaleY(1); }
+  40% { transform: scaleY(1.04); }
+  100% { transform: scaleY(1); }
+}
+@keyframes waterPctPop {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.12); }
+  100% { transform: scale(1); }
+}
+
+/* Evolução: Cards de PR + Gráfico on-click */
+.evo-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 12px;
+}
+.evo-pr-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+}
+.evo-pr-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px 12px;
+  text-align: left;
+  background: var(--bg-deep);
+  border: 1px solid var(--border);
+  color: var(--text);
+  cursor: pointer;
+}
+.evo-pr-card.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.evo-pr-card b {
+  font-size: 13px;
+  color: var(--text);
+}
+.evo-pr-card.active b {
+  color: var(--accent);
+}
+.evo-pr-card span {
+  font-size: 11.5px;
+  color: var(--secondary);
+}
+.evo-pr-card small {
+  font-size: 11px;
+  color: var(--accent);
+}
+.evo-chart-drawer {
+  margin-top: 12px;
+  padding: 12px;
+  background: var(--bg-deep);
+  border: 1px solid var(--border-strong);
+}
+.evo-weight-chart {
+  height: 110px;
 }

@@ -19,11 +19,17 @@ public sealed class RoutineApiClient : IDisposable
         PropertyNameCaseInsensitive = true,
         WriteIndented = true
     };
+    private static readonly JsonSerializerOptions JsonCompactOpts = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        WriteIndented = false
+    };
 
     private readonly HttpClient _http;
     private readonly HttpClient _sseHttp;
     private readonly RoutinePaths _paths;
     private CancellationTokenSource? _sseCts;
+    private volatile bool _ssePaused;
 
     public string BaseUrl { get; }
     public RoutineState State { get; private set; } = CreateDefaultState();
@@ -36,6 +42,7 @@ public sealed class RoutineApiClient : IDisposable
     public string? LastMobileError { get; private set; }
 
     public event Action? StateChanged;
+    public event Action? HydrationChanged;
     public event Action? DevicesChanged;
     public event Action? SyncStatusChanged;
     public event Action<RoutineState, int>? ConflictDetected;
@@ -76,7 +83,7 @@ public sealed class RoutineApiClient : IDisposable
             }
             IsConnected = true;
             LastSyncError = null;
-            StateChanged?.Invoke();
+            HydrationChanged?.Invoke();
             SyncStatusChanged?.Invoke();
             return true;
         }
@@ -130,13 +137,55 @@ public sealed class RoutineApiClient : IDisposable
             ClearOutbox();
             IsConnected = true;
             LastSyncError = null;
-            StateChanged?.Invoke();
+            HydrationChanged?.Invoke();
             SyncStatusChanged?.Invoke();
             return true;
         }
         catch (Exception ex)
         {
             SaveOutbox(normalized);
+            IsConnected = false;
+            LastSyncError = ex.Message;
+            SyncStatusChanged?.Invoke();
+            return false;
+        }
+    }
+
+    public Task<bool> AddHydrationAsync(string date, int ml, CancellationToken ct = default) =>
+        PostHydrationAsync(new { action = "add", date, ml }, ct);
+
+    public Task<bool> UndoHydrationAsync(string date, CancellationToken ct = default) =>
+        PostHydrationAsync(new { action = "undo", date }, ct);
+
+    public Task<bool> SaveHydrationConfigAsync(int goalMl, int presetMl, string presetName, CancellationToken ct = default) =>
+        PostHydrationAsync(new { action = "config", goalMl, presetMl, presetName }, ct);
+
+    private async Task<bool> PostHydrationAsync(object body, CancellationToken ct = default)
+    {
+        try
+        {
+            using var res = await _http.PostAsJsonAsync("/api/hydration", body, JsonOpts, ct);
+            if (!res.IsSuccessStatusCode)
+            {
+                LastSyncError = $"erro HTTP {(int)res.StatusCode}";
+                SyncStatusChanged?.Invoke();
+                return false;
+            }
+            var updated = await res.Content.ReadFromJsonAsync<StateEnvelope>(JsonOpts, ct);
+            if (updated?.State is not null)
+            {
+                State = NormalizeState(updated.State);
+                Revision = updated.Revision;
+                HasLoadedState = true;
+            }
+            IsConnected = true;
+            LastSyncError = null;
+            HydrationChanged?.Invoke();
+            SyncStatusChanged?.Invoke();
+            return true;
+        }
+        catch (Exception ex)
+        {
             IsConnected = false;
             LastSyncError = ex.Message;
             SyncStatusChanged?.Invoke();
@@ -309,8 +358,37 @@ public sealed class RoutineApiClient : IDisposable
         catch { }
     }
 
+    public static DesktopPreferences LoadPreferencesOnly(RoutinePaths paths)
+    {
+        try
+        {
+            if (File.Exists(paths.PreferencesPath))
+            {
+                var loaded = JsonSerializer.Deserialize<DesktopPreferences>(File.ReadAllText(paths.PreferencesPath), JsonOpts) ?? new();
+                if (loaded.PrefsSchemaVersion < 2 || string.Equals(loaded.ThemeId, "hackerman", StringComparison.OrdinalIgnoreCase))
+                    loaded.ThemeId = "phosphor";
+                return loaded;
+            }
+        }
+        catch { }
+        return new DesktopPreferences();
+    }
+
+    public void SetSsePaused(bool paused)
+    {
+        _ssePaused = paused;
+        if (paused)
+        {
+            _sseCts?.Cancel();
+        }
+        else if (HasLoadedState)
+        {
+            StartSseLoop();
+        }
+    }
+
     public RoutineState CloneState() =>
-        JsonSerializer.Deserialize<RoutineState>(JsonSerializer.Serialize(State, JsonOpts), JsonOpts) ?? CreateDefaultState();
+        JsonSerializer.Deserialize<RoutineState>(JsonSerializer.Serialize(State, JsonCompactOpts), JsonCompactOpts) ?? CreateDefaultState();
 
     public CycleData GetCurrentCycle() =>
         State.Cycles.FirstOrDefault(c => c.Id == State.CurrentCycle) ?? State.Cycles.First();
@@ -318,6 +396,7 @@ public sealed class RoutineApiClient : IDisposable
     private void StartSseLoop()
     {
         _sseCts?.Cancel();
+        if (_ssePaused) return;
         _sseCts = new CancellationTokenSource();
         var ct = _sseCts.Token;
 
@@ -421,6 +500,11 @@ public sealed class RoutineApiClient : IDisposable
         s.Goals ??= [];
         s.Favorites ??= [];
         s.Diary ??= [];
+        s.Hydration ??= new HydrationData();
+        if (s.Hydration.GoalMl < 250 || s.Hydration.GoalMl > 15000) s.Hydration.GoalMl = 3000;
+        if (s.Hydration.PresetMl < 50 || s.Hydration.PresetMl > 5000) s.Hydration.PresetMl = 1000;
+        if (string.IsNullOrWhiteSpace(s.Hydration.PresetName)) s.Hydration.PresetName = "garrafa 1L";
+        s.Hydration.Days ??= [];
         s.History ??= [];
         return s;
     }
@@ -430,7 +514,7 @@ public sealed class RoutineApiClient : IDisposable
         var today = DateTime.Now.ToString("yyyy-MM-dd");
         return new RoutineState
         {
-            Profile = new ProfileData { Height = 175, Weight = 70, Notes = "", Weights = [] },
+            Profile = new ProfileData { Height = 1.7, Weight = 70, Notes = "", Weights = [] },
             CurrentCycle = "cycle-1",
             Cycles =
             [

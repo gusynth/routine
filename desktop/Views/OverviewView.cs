@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using RoutineDesktop.Controls;
@@ -14,6 +15,9 @@ public sealed class OverviewView : UserControl
     private readonly Action<UIElement> _showModal;
     private readonly Action _closeModal;
     private string? _selectedWorkoutId;
+    private HydrationWidget? _hydrationWidget;
+
+    public void SyncHydration() => _hydrationWidget?.SyncFromState(instant: false);
 
     public OverviewView(
         RoutineApiClient api,
@@ -43,11 +47,12 @@ public sealed class OverviewView : UserControl
         var cycleBtn = UiFactory.CreateButton($"ciclo: {cycle.Name} ▾", OpenCycleDialog);
         root.Children.Add(UiFactory.CreatePageHeader(
             "01", "overview", "visão geral",
-            $"hoje · {DateTime.Now:dddd, dd/MM/yyyy}".ToLowerInvariant(),
+            $"hoje · {DateTime.Now.ToString("dddd, dd/MM/yyyy", CultureInfo.GetCultureInfo("pt-BR"))}".ToLowerInvariant(),
             cycleBtn));
 
         // Celebração especial ao cruzar marcos de constância (5d, 10d, 21d, 30d)
-        var streak = TrainingEngine.CalculateStreak(state.History);
+        var streakInfo = TrainingEngine.CalculateStreakWithShields(state.History);
+        var streak = streakInfo.ActiveStreak;
         var tier = ConstancyReliquary.EvaluateTier(streak);
         if (tier.Milestone >= 5 && tier.Milestone > _api.Preferences.LastCelebratedStreakMilestone)
         {
@@ -236,18 +241,22 @@ public sealed class OverviewView : UserControl
         heroGrid.Children.Add(heroCard);
 
         // 2. Card Relicário de Constância (Direita 38%, heatmap clicável)
-        var reliquary = ConstancyReliquary.Create(state, cycle, reduced, () => _navigate("settings"), OpenDaySummaryModal);
+        var reliquary = ConstancyReliquary.Create(state, cycle, reduced, () => _navigate("settings"), OpenDaySummaryModal, () => _navigate("profile"));
         Grid.SetColumn(reliquary, 2);
         heroGrid.Children.Add(reliquary);
 
         root.Children.Add(heroGrid);
 
-        // 3. Acessos Rápidos (3 colunas simétricas)
+        // 3. Rastreador Animado 16-bit de Hidratação
+        _hydrationWidget = new HydrationWidget(_api, todayKey, compact: false, _showModal, _closeModal);
+        root.Children.Add(_hydrationWidget);
+
+        // 4. Acessos Rápidos (3 colunas simétricas)
         state.Diary.TryGetValue(todayKey, out var todayDiary);
         var diaryStatus = todayDiary?.Status == "complete" ? "finalizado hoje" : (todayDiary is not null ? "rascunho salvo" : "em aberto hoje");
 
         var lane1 = BuildLane("diário alimentar", diaryStatus, "abrir diário", () => _navigate("diary"));
-        var lane2 = BuildLane("relatórios", $"{state.History.Count} sessões registradas", "ver relatórios", () => _navigate("report"));
+        var lane2 = BuildLane("relatórios & evolução", $"{state.History.Count} sessões registradas", "ver relatórios", () => _navigate("report"));
         var lane3 = BuildLane("usar no celular", "pareamento via qr na rede local", "abrir painel", () => _navigate("mobile"));
 
         root.Children.Add(UiFactory.CreateUniformRow(lane1, lane2, lane3));
@@ -281,16 +290,19 @@ public sealed class OverviewView : UserControl
         var sp = new StackPanel();
         sp.Children.Add(new TextBlock
         {
-            Text = $"> registros de {dateKey}",
+            Text = $"> registros de {TrainingEngine.FormatDateBr(dateKey)}",
             Style = UiFactory.StyleOf("SectionTitleStyle"),
             Margin = new Thickness(0, 0, 0, 12)
         });
 
         foreach (var h in entries)
         {
+            var timeStr = TrainingEngine.FormatTimeOfDay(h.Started);
+            var durStr = TrainingEngine.FormatDurationHuman(h.Duration);
+            var timeBadge = string.IsNullOrEmpty(timeStr) ? "" : $" · {timeStr}";
             sp.Children.Add(new TextBlock
             {
-                Text = $"[{h.WorkoutName.ToLowerInvariant()}]  ·  {h.Results.Count} séries · {TrainingEngine.FormatSeconds(h.Duration)}",
+                Text = $"[{h.WorkoutName.ToLowerInvariant()}{timeBadge}]  ·  {h.Results.Count} séries · {durStr}",
                 Foreground = UiFactory.Brush("AccentBrush"),
                 FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(0, 0, 0, 6)

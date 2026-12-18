@@ -2,6 +2,19 @@
 
 Mudanças entregues a partir da primeira versão pública. Propostas e prioridades futuras estão no [roadmap](docs/ROADMAP.md).
 
+## 1.2.0 - 2026-12-18
+
+- Cria aba própria para **Relatórios** no Desktop (`~/relatorios`, `Ctrl+5`) e no menu Web/Celular com novo ícone pixelado 12×12 de gráfico de barras crescente, deixando **Perfil** focado em `resumo & selos` e `evolução`.
+- Unifica App + Instalador + Desinstalador em um único runtime `.NET 10` (`Routine.exe` com overlay `RTNPAYL1` e verificação SHA-256 completa), remove idiomas extras do WPF e limpa arquivos mortos do pacote: instalador cai de **212,2 MiB para 93,7 MiB (-55,9%)** e app instalado de **220,1 MiB para 151,2 MiB (-31,3%)**, sem remover nenhuma função nem arte.
+- Adiciona **Picture-in-Picture (PiP) 16-bit nativo** e **Modo Mini-HUD** (automático em janela pequena e com botão 1-toque `tela mini` para a mini-janela flutuante da Xiaomi), além de pulso por segundo, alertas em `5s`/`3s`, vibração, stepper `-1`/`+1` nas repetições e `+30s` no descanso.
+- Redesenhada a sub-aba **Evolução** com ritmo do ciclo, gráfico de peso 16-bit, cards clicáveis de PR filtrados por treino e histórico em acordeão paginado.
+- Corrige a dock inferior no Mobile para manter exatamente 4 abas alinhadas em 1 linha.
+- Atualiza o Diário Alimentar com 4 refeições essenciais, `Lanches/Doces extras` opcional, revelação progressiva de `finalizar diário` e `copiar dia p/ ia`, lembrete inline de metas e checklist rápido ao finalizar.
+- Adiciona rastreador animado 16-bit de **Hidratação** (endpoint atômico `/api/hydration`, meta diária, recipiente padrão em 1 clique, desfazer, inclusão nos relatórios `.md`/`.txt` e 4 novos selos aquáticos).
+- Substitui os ícones antigos dos selos por 16 monstrinhos pixel art 32-bit únicos com silhueta misteriosa quando bloqueados.
+- Substitui o menu padrão do Windows na bandeja por um mini-painel interativo 16-bit no tema do aplicativo (água em 1 clique, resumo do dia e atalhos rápidos).
+- Converte o calendário de constância para Dom-Sáb, adiciona Escudo de Constância automático, PWA instalável no celular, splash terminal suave e melhorias de performance e motion (`Terminal Reveal` + varredura na troca de tema).
+
 ## 1.1.1 — 2026-12-08
 
 - Corrige bug crítico no Diário Alimentar do Desktop onde o autosave recriava a tela, saltando de volta para o dia de hoje e removendo o foco de digitação.

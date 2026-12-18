@@ -270,7 +270,6 @@ public sealed class WorkoutsView : UserControl
             _editingWorkout = null;
             await _api.SaveStateAsync(next);
             ToastHub.Ok($"treino '{w.Name}' salvo");
-            Render();
         }, "PrimaryButtonStyle");
         saveBtn.Margin = new Thickness(12, 0, 0, 0);
         footer.Children.Add(addEx);
@@ -296,7 +295,6 @@ public sealed class WorkoutsView : UserControl
             _closeModal();
             await _api.SaveStateAsync(next);
             ToastHub.Ok("treino removido");
-            Render();
         }, "DangerButtonStyle");
         row.Children.Add(cancel);
         row.Children.Add(del);

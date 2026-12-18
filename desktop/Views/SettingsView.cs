@@ -1,8 +1,10 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using RoutineDesktop.Controls;
 using RoutineDesktop.Services;
@@ -16,25 +18,40 @@ public sealed class SettingsView : UserControl
     private readonly Action<UIElement> _showModal;
     private readonly Action _closeModal;
     private readonly Action _onPrefsChanged;
+    private readonly Action<string>? _applyTheme;
+    private DispatcherTimer? _volSaveTimer;
 
     public SettingsView(
         RoutineApiClient api,
         RoutinePaths paths,
         Action<UIElement> showModal,
         Action closeModal,
-        Action onPrefsChanged)
+        Action onPrefsChanged,
+        Action<string>? applyTheme = null)
     {
         _api = api;
         _paths = paths;
         _showModal = showModal;
         _closeModal = closeModal;
         _onPrefsChanged = onPrefsChanged;
+        _applyTheme = applyTheme;
+        Unloaded += (_, _) =>
+        {
+            if (_volSaveTimer is not null && _volSaveTimer.IsEnabled)
+            {
+                _volSaveTimer.Stop();
+                _api.SavePreferences(_api.Preferences);
+            }
+        };
         Render();
     }
 
     private void Render()
     {
+        var savedScroll = (Content as ScrollViewer)?.VerticalOffset ?? 0;
         var scroller = UiFactory.CreateCenteredPage(out var root);
+        if (savedScroll > 0)
+            scroller.Loaded += (_, _) => scroller.ScrollToVerticalOffset(savedScroll);
         var prefs = _api.Preferences;
         var profile = _api.State.Profile;
 
@@ -45,19 +62,20 @@ public sealed class SettingsView : UserControl
         // 1. Perfil
         var profSp = new StackPanel();
         profSp.Children.Add(new TextBlock { Text = "> perfil", Style = UiFactory.StyleOf("EyebrowStyle"), Margin = new Thickness(0, 0, 0, 10) });
-        var hBox = new TextBox { Text = profile.Height.ToString("0.#") };
-        var wBox = new TextBox { Text = profile.Weight.ToString("0.#") };
+        var hMeters = TrainingEngine.NormalizeHeightMeters(profile.Height);
+        var hBox = new TextBox { Text = hMeters.ToString("0.00", CultureInfo.InvariantCulture) };
+        var wBox = new TextBox { Text = profile.Weight.ToString("0.#", CultureInfo.InvariantCulture) };
         var nBox = new TextBox { Text = profile.Notes };
         profSp.Children.Add(UiFactory.CreateUniformRow(
-            UiFactory.CreateLabeledField("altura (cm)", hBox),
+            UiFactory.CreateLabeledField("altura (m, ex: 1.70 ou 170)", hBox),
             UiFactory.CreateLabeledField("peso (kg)", wBox)));
         profSp.Children.Add(UiFactory.CreateLabeledField("notas pessoais", nBox));
         var saveProf = UiFactory.CreateButton("salvar perfil", async () =>
         {
             var next = _api.CloneState();
-            if (double.TryParse(hBox.Text.Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var h) && h > 0)
-                next.Profile.Height = h;
-            if (double.TryParse(wBox.Text.Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var w) && w > 0)
+            if (double.TryParse(hBox.Text.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var h) && h > 0)
+                next.Profile.Height = TrainingEngine.NormalizeHeightMeters(h);
+            if (double.TryParse(wBox.Text.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var w) && w > 0)
                 next.Profile.Weight = w;
             next.Profile.Notes = nBox.Text.Trim();
             await _api.SaveStateAsync(next);
@@ -81,11 +99,21 @@ public sealed class SettingsView : UserControl
             Margin = new Thickness(12, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
+        if (_volSaveTimer is null)
+        {
+            _volSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+            _volSaveTimer.Tick += (_, _) =>
+            {
+                _volSaveTimer.Stop();
+                _api.SavePreferences(_api.Preferences);
+            };
+        }
         volSlider.ValueChanged += (_, _) =>
         {
             prefs.BeepVolume = volSlider.Value;
             volReadout.Text = $"[ {(int)Math.Round(prefs.BeepVolume * 100)}% ]";
-            _api.SavePreferences(prefs);
+            _volSaveTimer.Stop();
+            _volSaveTimer.Start();
         };
         volRow.Children.Add(volSlider);
         volRow.Children.Add(volReadout);
@@ -145,11 +173,11 @@ public sealed class SettingsView : UserControl
             };
             btn.Click += (_, _) =>
             {
-                Theme.SuiteThemes.Apply(theme.Id);
                 prefs.ThemeId = theme.Id;
                 _api.SavePreferences(prefs);
+                if (_applyTheme is not null) _applyTheme(theme.Id);
+                else Theme.SuiteThemes.Apply(theme.Id);
                 ToastHub.Ok($"tema aplicado: {theme.DisplayName}");
-                Render();
             };
             themeWrap.Children.Add(btn);
         }
@@ -159,11 +187,29 @@ public sealed class SettingsView : UserControl
         ditherCb.Click += (_, _) => { prefs.AmbientDither = ditherCb.IsChecked == true; _api.SavePreferences(prefs); _onPrefsChanged(); };
         var reducedCb = new CheckBox { Content = "reduzir movimento (pausa varredura e cascata)", IsChecked = prefs.ReducedMotion, Margin = new Thickness(0, 0, 0, 8) };
         reducedCb.Click += (_, _) => { prefs.ReducedMotion = reducedCb.IsChecked == true; _api.SavePreferences(prefs); _onPrefsChanged(); };
-        var prevCb = new CheckBox { Content = "mostrar referência da última sessão durante o treino", IsChecked = prefs.ShowPreviousInTraining };
+        var prevCb = new CheckBox { Content = "mostrar referência da última sessão durante o treino", IsChecked = prefs.ShowPreviousInTraining, Margin = new Thickness(0, 0, 0, 12) };
         prevCb.Click += (_, _) => { prefs.ShowPreviousInTraining = prevCb.IsChecked == true; _api.SavePreferences(prefs); };
         uiSp.Children.Add(ditherCb);
         uiSp.Children.Add(reducedCb);
         uiSp.Children.Add(prevCb);
+
+        uiSp.Children.Add(new TextBlock { Text = "> comportamento ao clicar em fechar (×)", Style = UiFactory.StyleOf("EyebrowStyle"), Margin = new Thickness(0, 4, 0, 8) });
+        var closeRow = new WrapPanel();
+        foreach (var (modeKey, modeLabel) in new[] { ("ask", "sempre perguntar"), ("server-only", "apenas servidor na bandeja"), ("exit", "fechar definitivamente") })
+        {
+            var k = modeKey;
+            var isCur = string.Equals(prefs.CloseBehavior, k, StringComparison.OrdinalIgnoreCase);
+            var cbBtn = UiFactory.CreateButton(modeLabel, () =>
+            {
+                prefs.CloseBehavior = k;
+                _api.SavePreferences(prefs);
+                ToastHub.Ok($"ao fechar: {modeLabel}");
+                Render();
+            }, isCur ? "PrimaryButtonStyle" : "TerminalButtonStyle");
+            cbBtn.Margin = new Thickness(0, 0, 8, 6);
+            closeRow.Children.Add(cbBtn);
+        }
+        uiSp.Children.Add(closeRow);
         root.Children.Add(UiFactory.CreateCard(uiSp));
 
         // 4. Dados, Backups e Diagnóstico
@@ -233,7 +279,10 @@ public sealed class SettingsView : UserControl
         foreach (var b in list.Where(x => !x.Invalid).Take(12))
         {
             var sum = b.Summary is not null ? $"{b.Summary.History} treinos · {b.Summary.DiaryDays} diários" : "";
-            var btn = UiFactory.CreateButton($"[{b.Type}] {b.Id} — {sum}", () => _ = PreviewAndRestoreAsync(b.Id, null));
+            var createdLabel = DateTimeOffset.TryParse(b.CreatedAt, out var dt)
+                ? dt.LocalDateTime.ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture)
+                : TrainingEngine.FormatDateBr(b.Id);
+            var btn = UiFactory.CreateButton($"[{b.Type}] {createdLabel} — {sum}", () => _ = PreviewAndRestoreAsync(b.Id, null));
             btn.HorizontalAlignment = HorizontalAlignment.Stretch;
             btn.Margin = new Thickness(0, 0, 0, 6);
             items.Children.Add(btn);

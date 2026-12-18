@@ -40,6 +40,54 @@ try {
     MustFail(()=>InstallEngine.SafeFile(app,"../../outside.txt"),"Path traversal accepted");
     File.WriteAllText(Path.Combine(app,"my-notes.txt"),"preserve");
     Check(InstallEngine.RemoveProgram(app,null).Count==0,"Removal failed");Check(File.ReadAllText(Path.Combine(app,"my-notes.txt"))=="preserve","Unknown file deleted");Check(File.ReadAllText(Path.Combine(data,"database.json"))=="personal sentinel","Removal deleted data");passed++;
+
+    // Unified single-runtime overlay tests
+    var fakeBaseExe = Path.Combine(root, "fake-base.exe");
+    var baseContent = "FAKE-BASE-EXECUTABLE-" + new string('R', 512);
+    File.WriteAllText(fakeBaseExe, baseContent);
+    var baseHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(fakeBaseExe))).ToLowerInvariant();
+    var overlayZip = Path.Combine(root, "overlay-payload.zip");
+    using (var zipFs = File.Create(overlayZip))
+    using (var archive = new ZipArchive(zipFs, ZipArchiveMode.Create))
+    {
+        var files = new Dictionary<string, string>
+        {
+            { "routine.install.json", "{\"appId\":\"Routine\",\"layoutVersion\":2}" },
+            { "server.js", "console.log('ok')" }
+        };
+        var hashes = files.ToDictionary(p => p.Key, p => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(p.Value))).ToLowerInvariant());
+        hashes["Routine.exe"] = baseHash;
+        foreach (var (name, text) in files)
+        {
+            using var w = new StreamWriter(archive.CreateEntry("Routine/" + name).Open());
+            w.Write(text);
+        }
+        using (var w = new StreamWriter(archive.CreateEntry("Routine/PROGRAM-MANIFEST.json").Open()))
+            w.Write(JsonSerializer.Serialize(new { version = "1.2.0", layoutVersion = 2, files = hashes }));
+    }
+    var combinedExe = Path.Combine(root, "combined-setup.exe");
+    PayloadOverlay.WriteCombinedInstaller(fakeBaseExe, overlayZip, combinedExe);
+    Check(PayloadOverlay.TryInspect(combinedExe, out var overlayInfo), "Overlay footer not detected"); passed++;
+    var overlayTarget = Path.Combine(root, "overlay-installed");
+    using (var zStream = PayloadOverlay.OpenZipStream(combinedExe, overlayInfo))
+        InstallEngine.Install(zStream, overlayTarget, data, _ => { }, () => { }, null, default,
+            dest => PayloadOverlay.CopyBaseExecutable(combinedExe, overlayInfo, dest));
+    Check(File.ReadAllText(Path.Combine(overlayTarget, "Routine.exe")) == baseContent, "Extracted host exe mismatch"); passed++;
+    Check(InstallEngine.ReadManifest(overlayTarget).Version == "1.2.0", "Overlay manifest version mismatch"); passed++;
+
+    // Tampered host exe hash must fail with R-IN-007
+    var tamperedTarget = Path.Combine(root, "overlay-tampered");
+    using (var zStream = PayloadOverlay.OpenZipStream(combinedExe, overlayInfo))
+        MustFail(() => InstallEngine.Install(zStream, tamperedTarget, data, _ => { }, () => { }, null, default,
+            dest => File.WriteAllText(dest, "TAMPERED-HOST")), "Tampered host exe accepted");
+    Check(!Directory.Exists(tamperedTarget), "Failed tampered install left directory"); passed++;
+
+    // Corrupt/plain executable must return false from TryInspect
+    Check(!PayloadOverlay.TryInspect(fakeBaseExe, out _), "Plain exe falsely matched overlay"); passed++;
+    var truncatedExe = Path.Combine(root, "truncated.exe");
+    File.WriteAllBytes(truncatedExe, File.ReadAllBytes(combinedExe)[..^3]);
+    Check(!PayloadOverlay.TryInspect(truncatedExe, out _), "Truncated overlay falsely accepted"); passed++;
+
     Console.WriteLine(JsonSerializer.Serialize(new{passed,scope="Fixture files only; no registry, shortcuts, UI or personal records"}));
 } finally {
     var resolved=Path.GetFullPath(root);

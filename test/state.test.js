@@ -60,4 +60,20 @@ test("state validation protects persisted data from invalid nested fields", () =
     status: "draft",
   };
   assert.equal(validateState(partial), true);
+
+  const withHydration = seed();
+  withHydration.hydration = {
+    goalMl: 3000,
+    presetMl: 1000,
+    presetName: "garrafa 1L",
+    days: {
+      "2026-12-13": {
+        totalMl: 2000,
+        entries: [{ id: "h_1", ml: 1000, at: 1734100000000 }],
+      },
+    },
+  };
+  assert.equal(validateState(withHydration), true);
+  withHydration.hydration.goalMl = 10;
+  assert.equal(validateState(withHydration), false);
 });

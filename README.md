@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/routine-readme-banner-phosphor.svg" width="100%" alt="Routine v1.1 Phosphor 16-bit">
+  <img src="docs/assets/routine-readme-banner-phosphor.svg" width="100%" alt="Routine v1.2 Phosphor 16-bit">
 </p>
 
 <p align="center">
@@ -30,7 +30,7 @@
 
 Criei o **Routine** porque eu queria um lugar simples pra acompanhar meus treinos de calistenia, anotar o que eu como no dia e ver se estou mantendo a constância. Sem conta obrigatória, sem assinatura, sem nuvem de terceiros e sem ficar travando no meio do treino.
 
-Na **v1.1**, o Routine virou um app **100% nativo de Windows (WPF / .NET 10)** com visual **terminal 16-bit (`phosphor`)**, e a versão de celular (**Pocket Terminal 16-bit**) foi refeita do zero pra rodar direto no navegador pelo Wi-Fi de casa. Tudo fica salvo no seu PC em JSON simples, com backup automático.
+Na **v1.2**, o Routine é um app **100% nativo de Windows (WPF / .NET 10)** com visual **terminal 16-bit (`phosphor`)**, e a versão de celular (**Pocket Terminal 16-bit**) funciona como **PWA instalável** direto pelo Wi-Fi de casa. Tudo fica salvo no seu PC em JSON simples, com backup automático.
 
 ---
 
@@ -76,12 +76,12 @@ Na **v1.1**, o Routine virou um app **100% nativo de Windows (WPF / .NET 10)** c
 
 | Parte | O que faz |
 | :--- | :--- |
-| **`01` Visão Geral** | Banner pixelado animado que reage ao toque/mouse, sugere o treino do dia sozinho e calcula o tempo médio real (`~16 min`) com base nos treinos que você já fez. |
-| **`02` Constância** | Mostra seu progresso no ciclo, heatmap dos últimos 28 dias e desbloqueia selos e efeitos na placa `R` quando você bate sequências de **5, 10, 21 e 30 dias**. |
-| **`03` Player de Treino** | Exercícios por repetições esperam você confirmar no seu ritmo; exercícios por tempo têm cronômetro 16-bit, barra segmentada, alerta nos últimos 3 segundos, apito que não pausa sua música, vibração no celular e botão de desfazer. |
-| **`04` Diário Alimentar** | Faixa rápida dos últimos 7 dias, 5 refeições com status ao vivo, botão de **copiar de ontem** em 1 toque, metas diárias clicáveis e exportação em Markdown. |
-| **`05` Evolução e Relatórios** | Histórico completo, gráficos por exercício, controle opcional de peso e relatórios por dia, semana ou mês prontos pra copiar. |
-| **`06` PC + Celular sem dor de cabeça** | Conecta digitando um **código de 6 dígitos** ou lendo o **QR Code**. Tem modo **"Continuar somente no celular"** na bandeja do Windows, e mesmo se o PC fechar, o servidor cair e o celular suspender a aba, nada se perde: fica salvo no aparelho e sincroniza sozinho assim que o PC volta (com mini-notificações animadas avisando tudo). |
+| **`01` Visão Geral** | Banner pixelado animado, treino sugerido do dia, tempo médio real (`~16 min`), constância (Dom-Sáb) e **hidratação de hoje** animada em 1 clique. |
+| **`02` Perfil & Evolução** | **16 monstrinhos pixel art 32-bit** (selos trimestrais, constância, volume e água), **Escudo de Constância** automático, gráfico de peso e cards clicáveis de **recordes (PR)**. |
+| **`03` Player de Treino** | Exercícios por repetições esperam confirmação com stepper `-1`/`+1`; cronômetro 16-bit com pulso por segundo, `+30s` no descanso, alertas em `5s`/`3s`, **Picture-in-Picture (PiP) 16-bit** e **Modo Mini-HUD** pra mini-janela da Xiaomi. |
+| **`04` Diário Alimentar** | Faixa rápida dos últimos 7 dias, 4 refeições essenciais + extras opcional, botão **copiar de ontem**, metas diárias com lembrete e checklist antes de finalizar. |
+| **`05` Relatórios** | Aba própria (com ícone de barras pixelado) pra exportar treinos, diário alimentar e hidratação de 1, 7 ou 30 dias em `.md` ou `.txt`, pronto pra colar no Gemini. |
+| **`06` PC + Celular sem dor de cabeça** | Conecta por **código de 6 dígitos** ou **QR Code**, dá pra adicionar à tela inicial como app (PWA), tem **mini-painel 16-bit na bandeja do Windows** (água rápida e resumo) e fila offline que impede perda de dados se o PC fechar. |
 | **`07` Atalhos rápidos** | `Ctrl+K` abre a busca pra pular pra qualquer tela ou começar um treino na hora; `Ctrl+1..7` troca de aba; `Esc` ou clicar fora fecha qualquer modal. |
 
 > O plano A/B que já vem nele é só um ponto de partida. Você pode editar tudo ou montar sua própria divisão do zero.
@@ -110,7 +110,7 @@ O padrão é o **`phosphor`**, mas coloquei mais 6 temas da suíte pra trocar na
   <a href="https://github.com/gusynth/routine/releases"><strong>Baixar instalador para Windows (x64) →</strong></a>
 </p>
 
-1. Vai na aba de **Releases** e baixa o `Routine-1.1.1-Setup.exe`.
+1. Vai na aba de **Releases** e baixa o `Routine-1.2.0-Setup.exe` (~94 MB).
 2. Abre o instalador. Ele já detecta sozinho se é instalação nova, atualização, reparo ou downgrade, deixa escolher o atalho na área de trabalho e tem navegador de pastas próprio.
 3. Terminou, só clicar em **Abrir Routine**.
 
@@ -164,7 +164,7 @@ npm run build
 # 2. Abrir o app desktop em modo dev
 npm run dev
 
-# 3. Rodar os testes (117 testes backend/web + 20 testes do instalador)
+# 3. Rodar os testes (121 testes backend/web + 27 testes do instalador)
 npm test
 npm run test:installer
 

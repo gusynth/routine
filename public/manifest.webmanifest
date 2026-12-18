@@ -1,0 +1,26 @@
+{
+  "name": "Routine",
+  "short_name": "Routine",
+  "description": "Sua rotina. Em movimento. Treinos, constância, hidratação e diário alimentar offline-first.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#080910",
+  "theme_color": "#080910",
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "/brand/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/brand/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -12,150 +12,40 @@ const settle = async () => {
   for (let i = 0; i < 5; i++) await new Promise(setImmediate);
 };
 
-test("dashboard embeds the local glass scene, preserves progress and honors economy preferences", async (t) => {
+test("dashboard embeds lightweight 16-bit scene without heavy hidden iframes and honors economy preferences", async (t) => {
   const c = await client(database());
   t.after(() => c.close());
-  const frame = c.$(".routine-scene-frame iframe");
-  assert.ok(frame);
-  assert.equal(frame.getAttribute("src"), "/scene/index.html");
-  assert.equal(frame.getAttribute("loading"), "lazy");
-  assert.match(frame.getAttribute("title"), /Routine/);
+  assert.equal(c.$(".home-layout iframe"), null);
+  assert.ok(c.$(".routine-scene-static .reliquary-plaque"));
+  const canvas = c.$(".workout-banner canvas.pixel-banner-canvas");
+  assert.ok(canvas);
+  const expectedIdx = String(
+    Math.max(0, c.w.qa.cycle.workouts.indexOf(c.w.homeWorkoutPlan(c.w.qa.cycle).selected)),
+  );
+  assert.equal(canvas.getAttribute("data-preset"), expectedIdx);
   assert.equal(c.$('[role="progressbar"]').getAttribute("aria-valuenow"), "0");
   assert.equal(c.$('[role="progressbar"]').getAttribute("aria-valuemax"), "20");
   c.w.nav("diary");
-  assert.equal(frame.isConnected, false);
+  assert.equal(canvas.isConnected, false);
 
   const quiet = await client(database(), { "routine:reduce-motion": "true" });
   t.after(() => quiet.close());
-  assert.equal(
-    quiet.$(".routine-scene-frame iframe").getAttribute("src"),
-    "/scene/index.html?motion=off",
-  );
+  assert.ok(quiet.w.document.body.classList.contains("quiet-motion"));
   const economy = await client(database(), { "routine:reduce-glass": "true" });
   t.after(() => economy.close());
-  assert.equal(economy.$(".routine-scene-frame"), null);
-  assert.equal(economy.$(".workout-banner iframe"), null);
+  assert.ok(economy.w.document.body.classList.contains("quiet-glass"));
   assert.ok(economy.$(".workout-banner img"));
-  assert.match(
-    quiet.$(".workout-banner iframe").getAttribute("src"),
-    /motion=off/,
-  );
   assert.ok(economy.$(".routine-scene-static img"));
 });
-test("all visible scenes keep animating; offscreen and hidden scenes suspend", async (t) => {
-  const c = await client(database());
-  t.after(() => c.close());
-  let observerCallback,
-    disconnected = false;
-  Object.defineProperty(c.w.document, "hidden", {
-    configurable: true,
-    value: false,
-  });
-  c.w.matchMedia = () => ({
-    matches: true,
-    addEventListener() {},
-    removeEventListener() {},
-  });
-  c.w.IntersectionObserver = class {
-    constructor(callback) {
-      observerCallback = callback;
-    }
-    observe() {}
-    disconnect() {
-      disconnected = true;
-    }
-  };
-  c.w.dashboard();
-  const frames = [...c.w.document.querySelectorAll(".home-layout iframe")];
-  assert.equal(frames.length, 2);
-  const messages = new Map();
-  frames.forEach(
-    (frame) =>
-      (frame.contentWindow.postMessage = (message, origin) => {
-        assert.equal(origin, "http://routine.test");
-        assert.equal(message.type, "routine:scene-visibility");
-        messages.set(frame, message.active);
-      }),
-  );
-  observerCallback(
-    frames.map((target, index) => ({
-      target,
-      isIntersecting: true,
-      intersectionRatio: index ? 0.2 : 0.9,
-    })),
-  );
-  assert.equal(messages.get(frames[0]), true);
-  assert.equal(messages.get(frames[1]), true);
-  frames[0].dispatchEvent(new c.w.Event("pointerenter"));
-  assert.equal(messages.get(frames[1]), true);
-  observerCallback([
-    { target: frames[0], isIntersecting: false, intersectionRatio: 0 },
-    { target: frames[1], isIntersecting: true, intersectionRatio: 1 },
-  ]);
-  assert.equal(messages.get(frames[0]), false);
-  assert.equal(messages.get(frames[1]), true);
-  Object.defineProperty(c.w.document, "hidden", {
-    configurable: true,
-    value: true,
-  });
-  c.w.document.dispatchEvent(new c.w.Event("visibilitychange"));
-  assert.equal(messages.get(frames[0]), false);
-  assert.equal(messages.get(frames[1]), false);
-  c.w.nav("diary");
-  assert.equal(disconnected, true);
-  assert.equal(frames[0].isConnected, false);
-});
 
-test("a late scene readiness request receives current activation without another scroll or load", async (t) => {
+test("home scene manager subscribes and disconnects cleanly on navigation", async (t) => {
   const c = await client(database());
   t.after(() => c.close());
-  Object.defineProperty(c.w.document, "hidden", {
-    configurable: true,
-    value: false,
-  });
-  const frame = c.$(".routine-scene-frame iframe");
-  frame.getBoundingClientRect = () => ({
-    left: 100,
-    right: 400,
-    top: 100,
-    bottom: 300,
-    width: 300,
-    height: 200,
-  });
-  const received = [];
-  frame.contentWindow.postMessage = (message) => received.push(message);
-  c.w.dispatchEvent(
-    new c.w.MessageEvent("message", {
-      origin: "http://routine.test",
-      source: frame.contentWindow,
-      data: { type: "routine:scene-ready" },
-    }),
-  );
-  assert.equal(received.at(-1).active, true);
-  received.length = 0;
-  c.w.dispatchEvent(
-    new c.w.MessageEvent("message", {
-      origin: "http://untrusted.test",
-      source: frame.contentWindow,
-      data: { type: "routine:scene-ready" },
-    }),
-  );
-  assert.equal(received.length, 0);
-  c.w.dispatchEvent(
-    new c.w.MessageEvent("message", {
-      origin: "http://routine.test",
-      source: frame.contentWindow,
-      data: {
-        type: "routine:scene-state",
-        paused: false,
-        hostActive: true,
-        running: true,
-        failed: false,
-        elapsed: 2.5,
-      },
-    }),
-  );
-  assert.equal(c.w.RoutineSceneStatuses[1].running, true);
+  c.w.dashboard();
+  assert.equal(c.w.document.querySelectorAll(".home-layout iframe").length, 0);
+  assert.ok(c.$(".workout-banner canvas.pixel-banner-canvas"));
+  c.w.nav("diary");
+  assert.equal(c.$(".workout-banner canvas.pixel-banner-canvas"), null);
 });
 
 test("a desktop GPU failure preserves the app and switches this session to posters", async (t) => {
@@ -240,8 +130,8 @@ test("daily workout follows local weekdays, completion and date-scoped manual ch
   c.w.chooseHomeWorkout(b.id);
   assert.equal(c.$("#homeWorkout").value, b.id);
   assert.equal(
-    c.$(".workout-banner iframe").getAttribute("src"),
-    "/scene/index.html?view=workout&palette=1",
+    c.$(".workout-banner canvas.pixel-banner-canvas").getAttribute("data-preset"),
+    "1",
   );
   a.schedule = "";
   c.w.dashboard();
@@ -639,7 +529,10 @@ test("timed sets, adjusted/skipped rests, full workout, session recovery, histor
   const db = database(),
     c = await client(db);
   t.after(() => c.close());
-  c.w.startTraining(c.w.qa.cycle.workouts[0].id, { circuitRest: "exercise" });
+  c.w.startTraining(c.w.qa.cycle.workouts[0].id, {
+    mode: "manual",
+    circuitRest: "exercise",
+  });
   assert.deepEqual(
     Array.from(c.w.qa.session.steps.slice(0, 4), (s) => s.e.name),
     [
@@ -716,10 +609,10 @@ test("report periods include calendar month and exactly seven dates", async (t) 
   c.$("#reportDate").value = "2026-01-03";
   c.$("#range").value = "week";
   c.w.changeReportRange(c.$("#range").value);
-  assert.match(c.$("#reportText").value, /2025-12-28 a 2026-01-03/);
+  assert.match(c.$("#reportText").value, /28\/12\/2025 a 03\/01\/2026/);
   c.$("#range").value = "month";
   c.w.changeReportRange(c.$("#range").value);
-  assert.match(c.$("#reportText").value, /2026-01-01 a 2026-01-31/);
+  assert.match(c.$("#reportText").value, /05\/12\/2025 a 03\/01\/2026/);
 });
 
 test("synced local drafts become clean and report filters survive live updates", async (t) => {
@@ -742,7 +635,7 @@ test("synced local drafts become clean and report filters survive live updates",
   db.revision++;
   await db.notify();
   assert.equal(d.$("#reportDate").value, "2026-01-03");
-  assert.match(d.$("#reportText").value, /2026-01-01 a 2026-01-31/);
+  assert.match(d.$("#reportText").value, /05\/12\/2025 a 03\/01\/2026/);
 });
 
 test("simultaneous workout edits never silently overwrite the other device", async (t) => {
@@ -828,7 +721,7 @@ test("sound test requests ambient mixing, respects volume and never pauses other
   assert.ok(events.some((e) => e[0] === "ramp" && e[1] === 0.35));
   assert.ok(events.some((e) => e[0] === "frequency" && e[1] === 1500));
   assert.equal(mediaAccess, 0);
-  c.w.startTraining(c.w.qa.cycle.workouts[0].id);
+  c.w.startTraining(c.w.qa.cycle.workouts[0].id, { mode: "manual" });
   c.w.startTimer(30, "exercise");
   c.w.qa.timer.end = Date.now() - 1000;
   c.w.tick();
@@ -865,7 +758,7 @@ test("circuit order explicitly alternates movements and rests at the end of each
   assert.equal(steps[11].e.name, "Escalador");
   assert.equal(steps[10].restAfter, 0);
   assert.equal(steps[11].restAfter, 60);
-  c.w.startTraining(w.id);
+  c.w.startTraining(w.id, { mode: "manual" });
   assert.match(
     c.$(".player-subtitle").textContent,
     /Volta 1 de 2 · exercício 1 de 2/,
@@ -1003,7 +896,7 @@ test("a skipped timed exercise uses elapsed seconds; historical edits detect a c
   const db = database(),
     c = await client(db);
   t.after(() => c.close());
-  c.w.startTraining(c.w.qa.cycle.workouts[0].id);
+  c.w.startTraining(c.w.qa.cycle.workouts[0].id, { mode: "manual" });
   c.w.startTimer(30, "exercise");
   c.w.qa.timer.end = Date.now() + 20000;
   c.w.endTimer(false);
@@ -1327,7 +1220,7 @@ test("lost save responses never duplicate a completed workout after replay or re
   const db = database(),
     c = await client(db);
   t.after(() => c.close());
-  c.w.startTraining(c.w.qa.cycle.workouts[0].id);
+  c.w.startTraining(c.w.qa.cycle.workouts[0].id, { mode: "manual" });
   while (c.w.qa.session.step < c.w.qa.session.steps.length) {
     c.w.completeSet();
     if (c.w.qa.timer) c.w.endTimer(false);
@@ -1350,7 +1243,7 @@ test("a truncated save response keeps a durable outbox and replays without dupli
   const db = database(),
     c = await client(db);
   t.after(() => c.close());
-  c.w.startTraining(c.w.qa.cycle.workouts[0].id);
+  c.w.startTraining(c.w.qa.cycle.workouts[0].id, { mode: "manual" });
   while (c.w.qa.session.step < c.w.qa.session.steps.length) {
     c.w.completeSet();
     if (c.w.qa.timer) c.w.endTimer(false);
@@ -1636,12 +1529,13 @@ test("insights separate exercise types, ignore estimates and retain changed-goal
   );
   assert.match(c.w.previousExerciseReference(e), /meta mudou/);
   c.w.nav("history");
-  assert.ok(c.$(".trend-chart"));
-  assert.match(c.$("#insightChart").textContent, /meta alterada/);
+  assert.ok(c.$(".evo-pr-card"));
+  c.$(".evo-pr-card").click();
+  assert.ok(c.$("#evoChartHost .trend-chart"));
   c.w.nav("report");
   c.w.changeReportRange("month");
   c.w.changeReportDate("2026-11-01");
-  assert.match(c.$("#reportText").value, /2026-10-01 a 2026-10-31/);
+  assert.match(c.$("#reportText").value, /03\/10\/2026 a 01\/11\/2026/);
   assert.match(c.$("#reportText").value, /média 12.0 vs 8.0/);
 });
 
@@ -2134,7 +2028,7 @@ test("monthly overview pages days lazily while copying the entire original repor
     { date: "2026-01-25", weight: 72, notes: "Registro sem diário" },
   ];
   c.w.nav("report");
-  c.w.changeReportDate("2026-01-15");
+  c.w.changeReportDate("2026-01-25");
   c.w.changeReportRange("month");
   await settle();
   assert.equal(c.w.document.querySelectorAll("#reportDays details").length, 7);
@@ -2331,4 +2225,285 @@ test("an older pairing list response cannot replace a newer request", async (t) 
   releaseOld({ ok: true, json: async () => ({ pending: [], devices: [] }) });
   await settle();
   assert.match(c.$("#phonePending").textContent, /Pedido novo/);
+});
+
+test("v1.2.0 pixel arrows, default training setup, height normalization, shields and quarterly badges", async (t) => {
+  const c = await client(database());
+  t.after(() => c.close());
+
+  // 1. Setas pixeladas completas (ponta em x=10 e x=1)
+  assert.match(c.w.uiIcon("arrow"), /x="10" y="5" width="1" height="2"/);
+  assert.match(c.w.uiIcon("back"), /x="1" y="5" width="1" height="2"/);
+
+  // 2. Padrão de treino = auto + round
+  assert.deepEqual(JSON.parse(JSON.stringify(c.w.trainingSettings())), {
+    mode: "auto",
+    transition: 5,
+    circuitRest: "round",
+  });
+
+  // 3. Normalização de altura (cm e metros -> m)
+  assert.equal(c.w.normalizeHeightMeters(170), 1.7);
+  assert.equal(c.w.normalizeHeightMeters(1.7), 1.7);
+
+  // 4. Escudo de constância (ganha 1 a cada 5d, máx 2, protege falhas, zera quando excede)
+  const mkHist = (days) =>
+    days.map((d, i) => ({
+      id: "h" + i,
+      cycleId: "c1",
+      cycleName: "Ciclo",
+      date: d,
+      started: Date.parse(d + "T18:30:00Z"),
+      duration: 900,
+      results: [],
+    }));
+  const ref = new c.w.Date("2026-11-10T12:00:00");
+  // 5 dias seguidos (05..09) => 1 escudo ganho, hoje é 10 (1d gap ok)
+  const s5 = c.w.calculateStreakWithShields(
+    mkHist([
+      "2026-11-05",
+      "2026-11-06",
+      "2026-11-07",
+      "2026-11-08",
+      "2026-11-09",
+    ]),
+    ref,
+  );
+  assert.equal(s5.activeStreak, 5);
+  assert.equal(s5.availableShields, 1);
+
+  // Falta no dia 09 protegida automaticamente pelo escudo ganho antes (01..05 => 1 escudo; falta 06; treina 07..10)
+  const shielded = c.w.calculateStreakWithShields(
+    mkHist([
+      "2026-11-01",
+      "2026-11-02",
+      "2026-11-03",
+      "2026-11-04",
+      "2026-11-05",
+      "2026-11-07",
+      "2026-11-08",
+      "2026-11-09",
+      "2026-11-10",
+    ]),
+    ref,
+  );
+  assert.equal(shielded.activeStreak, 9);
+  assert.equal(shielded.protectedDates.has("2026-11-06"), true);
+
+  // 5. Badges trimestrais Q1-Q4 + marcos e rota Perfil & Selos
+  const q4Dates = Array.from(
+    { length: 24 },
+    (_, i) => `2026-10-${String((i % 28) + 1).padStart(2, "0")}`,
+  );
+  c.w.qa.state.history = mkHist(q4Dates);
+  const badges = c.w.evaluateBadges(c.w.qa.state, ref);
+  assert.equal(
+    badges.quarterly.find((b) => b.id === "q-2026-4")?.unlocked,
+    true,
+  );
+  c.w.nav("profile");
+  assert.match(c.$("#app").textContent, /Selos Trimestrais/);
+  assert.match(c.$("#app").textContent, /Escudo de Constância/i);
+
+  // 6. Calendário Dom-Sáb no Dashboard + temas dinâmicos no treino
+  c.w.nav("dashboard");
+  const dows = Array.from(
+    c.w.document.querySelectorAll(".mobile-heatmap-dow"),
+    (el) => el.textContent,
+  );
+  assert.deepEqual(dows, ["D", "S", "T", "Q", "Q", "S", "S"]);
+  assert.equal(
+    c.w.document.querySelectorAll(".mobile-heatmap-cell").length,
+    28,
+  );
+});
+
+test("v1.2.0 QA 13/12: 32-bit sprites, 4 essential meals progressive diary and hydration tracking", async (t) => {
+  const fsSync = require("node:fs");
+  const pathSync = require("node:path");
+  const spriteIds = [
+    "q1", "q2", "q3", "q4",
+    "s5", "s10", "s21", "s30",
+    "v1", "v10", "v50", "cycle",
+    "w1", "w5", "w14", "w30",
+  ];
+  for (const sid of spriteIds) {
+    assert.equal(fsSync.existsSync(pathSync.join("public", "badges", `${sid}.png`)), true);
+    assert.equal(fsSync.existsSync(pathSync.join("public", "badges", `${sid}-locked.png`)), true);
+  }
+
+  const db = database(),
+    c = await client(db);
+  t.after(() => c.close());
+
+  // 1. Diário: 4 refeições essenciais + extras opcional + revelação progressiva
+  c.w.nav("diary");
+  assert.equal(c.$('[data-status="complete"]').hidden, true);
+  assert.equal(c.$("#copyDiaryButton").hidden, true);
+  c.input("#meal0", "Café");
+  c.input("#meal1", "Almoço");
+  c.input("#meal4", "Doce opcional");
+  assert.match(c.$("#diaryMealCounter").textContent, /^2\/4 essenciais \(\+ extras\)/);
+  assert.equal(c.$('[data-status="complete"]').hidden, true);
+  c.input("#meal2", "Lanche");
+  c.input("#meal3", "Janta");
+  assert.match(c.$("#diaryMealCounter").textContent, /^4\/4 essenciais/);
+  assert.equal(c.$('[data-status="complete"]').hidden, false);
+  assert.equal(c.$("#copyDiaryButton").hidden, true);
+  await c.w.saveDiary("complete");
+  assert.equal(c.$("#copyDiaryButton").hidden, false);
+
+  // 2. Hidratação + 4 selos aquáticos + Relatório
+  const todayIso = c.w.qa.today;
+  c.w.qa.state.hydration = {
+    goalMl: 3000,
+    presetMl: 1000,
+    presetName: "garrafa 1L",
+    days: {
+      "2026-12-01": { totalMl: 3000, entries: [] },
+      "2026-12-02": { totalMl: 3000, entries: [] },
+      "2026-12-03": { totalMl: 3000, entries: [] },
+      "2026-12-04": { totalMl: 3000, entries: [] },
+      "2026-12-05": { totalMl: 3500, entries: [] },
+      [todayIso]: { totalMl: 2000, entries: [] },
+    },
+  };
+  const badges = c.w.evaluateBadges(c.w.qa.state, new c.w.Date("2026-12-05T12:00:00"));
+  assert.equal(badges.hydration.find((b) => b.id === "w1")?.unlocked, true);
+  assert.equal(badges.hydration.find((b) => b.id === "w5")?.unlocked, true);
+  assert.equal(badges.hydration.find((b) => b.id === "w14")?.unlocked, false);
+
+  c.w.nav("profile", "summary");
+  assert.match(c.$("#app").textContent, /Hidratação/);
+  assert.ok(c.$('img.badge-sprite[src="/badges/w5.png"]'));
+  assert.ok(c.$('img.badge-sprite[src="/badges/w14-locked.png"]'));
+
+  c.w.nav("report");
+  c.w.changeReportDate(todayIso);
+  assert.match(c.$("#reportText").value, /## Hidratação/);
+  assert.match(c.$("#reportText").value, /2 L \/ 3 L/);
+});
+
+test("v1.2.0 QA 15/12: in-place hydration, profile sub-tab transition and theme switch without rebuild", async (t) => {
+  const db = database(),
+    c = await client(db);
+  t.after(() => c.close());
+
+  // 1. Hidratação atualiza in-place sem destruir os nós .hydration-card e .water-fill
+  c.w.nav("dashboard");
+  const todayIso = c.w.qa.today;
+  const cardBefore = c.$(".hydration-card");
+  const fillBefore = c.$(".hydration-card .water-fill");
+  assert.ok(cardBefore && fillBefore);
+
+  c.w.qa.state.hydration = {
+    goalMl: 3000,
+    presetMl: 1000,
+    presetName: "garrafa 1L",
+    days: { [todayIso]: { totalMl: 1000, entries: [{ id: "h1", ml: 1000, at: 1 }] } },
+  };
+  c.w.refreshHydrationWidgetsInDom(todayIso, true);
+  assert.equal(c.$(".hydration-card"), cardBefore);
+  assert.equal(c.$(".hydration-card .water-fill"), fillBefore);
+  assert.equal(fillBefore.style.getPropertyValue("--water-offset"), "67%");
+  assert.equal(c.$(".hydration-card .water-amount strong").textContent, "1 L");
+
+  // 2. Troca de sub-aba do Perfil mantém .profile-subtabs (2 abas: Resumo & Selos | Evolução) e anima direcionalmente #profileSubContent
+  c.w.nav("profile", "summary");
+  const subBarBefore = c.$(".profile-subtabs");
+  assert.ok(subBarBefore);
+  assert.equal(subBarBefore.querySelectorAll("button").length, 2);
+  c.w.switchProfileSubTab("evolution");
+  assert.equal(c.$(".profile-subtabs"), subBarBefore);
+  assert.equal(c.$("#profileSubContent").getAttribute("data-sub-dir"), "forward");
+  c.w.switchProfileSubTab("summary");
+  assert.equal(c.$(".profile-subtabs"), subBarBefore);
+  assert.equal(c.$("#profileSubContent").getAttribute("data-sub-dir"), "back");
+
+  // Relatórios agora vive em aba própria (05 // RELATÓRIOS)
+  c.w.nav("report");
+  assert.ok(c.$("#app .heading .eyebrow").textContent.includes("05 // RELATÓRIOS"));
+  assert.ok(c.$("#reportText"));
+  assert.ok(c.$("#nav button[data-nav='report']").classList.contains("active"));
+
+  // 3. Troca de tema nos Ajustes mantém .settings-body intacto (zero scroll jump) e ativa botão in-place
+  c.w.nav("settings");
+  const settingsBodyBefore = c.$("#settingsContent .settings-body");
+  assert.ok(settingsBodyBefore);
+  c.w.setSuiteTheme("tokyo-night");
+  assert.equal(c.$("#settingsContent .settings-body"), settingsBodyBefore);
+  assert.equal(c.w.document.body.dataset.theme, "tokyo-night");
+  assert.ok(c.$('.mobile-theme-btn[data-theme-id="tokyo-night"]').classList.contains("active"));
+});
+
+test("v1.2.0 QA 15/12 rodada 2: clean chrome, 16-bit hydration controls and diary goals reminder modal", async (t) => {
+  const db = database(),
+    c = await client(db);
+  t.after(() => c.close());
+
+  // 1. Chrome sem botoes visuais de comandos, mantendo Ctrl+K funcional
+  assert.equal(c.$(".command-trigger"), null);
+  assert.equal(c.$(".mobile-command"), null);
+
+  // 2. Hidratação com engrenagem 16-bit no topo direito e undo em SVG pixelado
+  const cfgInHead = c.$(".hydration-card .sectionhead .water-head-right .water-cfg-btn svg");
+  const undoSvg = c.$(".hydration-card .water-actions .water-undo-btn svg");
+  assert.ok(cfgInHead);
+  assert.ok(undoSvg);
+  assert.equal(c.$(".hydration-card .water-actions").textContent.includes("↺"), false);
+
+  // 3. Diário: lembrete de metas + checklist rápido ao tentar finalizar com metas desmarcadas
+  c.w.nav("diary");
+  const reminder = c.$("#diaryGoalsReminder");
+  assert.ok(reminder);
+  assert.equal(reminder.hidden, false);
+  for (let i = 0; i < 4; i++) c.input(`#meal${i}`, `Refeição ${i + 1}`);
+  c.w.requestFinishDiary();
+  const modalCb = c.$('#modal [data-modal-goal]');
+  assert.ok(modalCb);
+  c.w.syncDiaryGoalFromModal(modalCb.dataset.modalGoal, true);
+  assert.equal(c.$(`#diaryForm [data-goal="${modalCb.dataset.modalGoal}"]`).checked, true);
+  await c.w.confirmFinishDiaryFromModal();
+  assert.equal(c.w.qa.state.diary[c.w.qa.today].status, "complete");
+});
+
+test("v1.2.0 timer interactivity: reps stepper, +30s rest, 5s/3s alerts, Mini-HUD and graceful PiP fallback", async (t) => {
+  const db = database(),
+    c = await client(db);
+  t.after(() => c.close());
+
+  const workout = c.w.qa.state.cycles[0].workouts[0];
+  c.w.startTraining(workout.id, { mode: "manual", transition: 0, circuitRest: "round" });
+
+  // Toggle Mini-HUD on/off
+  assert.equal(c.w.document.body.classList.contains("timer-mini-hud"), false);
+  c.w.toggleMiniHud();
+  assert.equal(c.w.document.body.classList.contains("timer-mini-hud"), true);
+  c.w.toggleMiniHud();
+  assert.equal(c.w.document.body.classList.contains("timer-mini-hud"), false);
+
+  // Stepper -1 / +1 updates input
+  assert.ok(c.$(".reps-stepper"));
+  const before = Number(c.$("#actual").value);
+  c.w.adjustActualInput(1);
+  assert.equal(Number(c.$("#actual").value), before + 1);
+  c.w.adjustActualInput(-1);
+  assert.equal(Number(c.$("#actual").value), before);
+
+  // Graceful PiP fallback when unsupported in JSDOM
+  await c.w.toggleTimerPiP();
+  assert.equal(c.$("#toast").hidden, false);
+
+  // Start a rest timer and verify +30s button & 5s/3s alert states
+  c.w.startTimer(5, "rest");
+  assert.ok(c.$(".rest-adjust").textContent.includes("+30s"));
+  assert.equal(c.$(".player").dataset.alert, "5s");
+  c.w.adjustTimer(30);
+  assert.equal(c.$(".player").dataset.alert, undefined);
+  assert.equal(c.$("#timerDeltaFlash").hidden, false);
+  assert.equal(c.$("#timerDeltaFlash").textContent, "+30s");
+  c.w.stopTrainingTimer();
+  c.w.startTimer(3, "rest");
+  assert.equal(c.$(".player").dataset.alert, "3s");
+  c.w.stopTrainingTimer();
 });

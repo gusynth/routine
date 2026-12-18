@@ -24,21 +24,29 @@ public partial class MainWindow : Window
     private readonly ToastHost _toasts;
     private readonly MiniHudWidget _miniHud;
     private string _currentTab = "overview";
+    private string _profileSubTab = "summary";
     private bool _sidebarCollapsed;
+    private bool _allowClose;
+    private readonly Action<SuitePalette> _themeChangedHandler;
+    private readonly Action _stateChangedHandler;
+    private readonly Action _hydrationChangedHandler;
+    private readonly Action _syncStatusHandler;
+    private readonly Action<RoutineState, int> _conflictHandler;
+    private int _themeSweepSeq;
     private TrainingSessionView? _activeTrainingView;
     private TrainingSessionView? _pausedTrainingView;
 
     public bool HasActiveTraining => _activeTrainingView is not null || _pausedTrainingView is not null;
 
-    private static readonly (string Key, string Icon, string Label, string Path)[] NavItems =
+    private static readonly (string Key, string Icon, string Label, string Path, int Group)[] NavItems =
     [
-        ("overview", "overview", "visão geral", "~/visao-geral"),
-        ("workouts", "workouts", "meus treinos", "~/treinos"),
-        ("diary",    "diary",    "diário",       "~/diario"),
-        ("history",  "history",  "evolução",     "~/evolucao"),
-        ("report",   "report",   "relatórios",   "~/relatorios"),
-        ("mobile",   "mobile",   "celular",      "~/celular"),
-        ("settings", "settings", "ajustes",      "~/ajustes")
+        ("overview", "overview", "visão geral",  "~/visao-geral", 0),
+        ("profile",  "profile",  "perfil",       "~/perfil",      0),
+        ("workouts", "workouts", "meus treinos", "~/treinos",     1),
+        ("diary",    "diary",    "diário",       "~/diario",      1),
+        ("reports",  "report",   "relatórios",   "~/relatorios",  1),
+        ("mobile",   "mobile",   "celular",      "~/celular",     2),
+        ("settings", "settings", "ajustes",      "~/ajustes",     2)
     ];
 
     public MainWindow(
@@ -65,15 +73,17 @@ public partial class MainWindow : Window
         ApplySidebarState();
         ApplyAtmosphere();
 
-        SuiteThemes.ThemeChanged += palette => Dispatcher.Invoke(() =>
+        _themeChangedHandler = palette => Dispatcher.Invoke(() =>
         {
-            VersionLabel.Text = $"v.1.1 - {palette.DisplayName}";
+            VersionLabel.Text = $"v.1.2 - {palette.DisplayName}";
+            ApplyAtmosphere();
             UpdateChromeStatus();
-            if (_currentTab != "training") RenderCurrentTab(animate: false);
+            if (_currentTab != "training") RenderCurrentTab(animate: false, preserveScroll: true);
         });
-        VersionLabel.Text = $"v.1.1 - {SuiteThemes.Current.DisplayName}";
+        SuiteThemes.ThemeChanged += _themeChangedHandler;
+        VersionLabel.Text = $"v.1.2 - {SuiteThemes.Current.DisplayName}";
 
-        _api.StateChanged += () => Dispatcher.Invoke(() =>
+        _stateChangedHandler = () => Dispatcher.Invoke(() =>
         {
             UpdateChromeStatus();
             if (_currentTab == "training") return;
@@ -82,15 +92,39 @@ public partial class MainWindow : Window
                 diary.HandleExternalStateChanged();
                 return;
             }
+            if (Viewport.Content is OverviewView ov)
+                ov.SyncHydration();
             if (ModalOverlay.Visibility == Visibility.Visible ||
                 Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase)
             {
                 return;
             }
-            RenderCurrentTab(animate: false);
+            RenderCurrentTab(animate: false, preserveScroll: true);
         });
-        _api.SyncStatusChanged += () => Dispatcher.Invoke(UpdateChromeStatus);
-        _api.ConflictDetected += (remote, rev) => Dispatcher.Invoke(() => ShowConflictModal(remote, rev));
+        _hydrationChangedHandler = () => Dispatcher.Invoke(() =>
+        {
+            UpdateChromeStatus();
+            if (_currentTab == "training") return;
+            if (Viewport.Content is OverviewView ov)
+            {
+                ov.SyncHydration();
+                return;
+            }
+            if (Viewport.Content is DiaryView dv)
+            {
+                dv.SyncHydration();
+                return;
+            }
+            if (Viewport.Content is ProfileView or ReportsView)
+                RenderCurrentTab(animate: false, preserveScroll: true);
+        });
+        _syncStatusHandler = () => Dispatcher.Invoke(UpdateChromeStatus);
+        _conflictHandler = (remote, rev) => Dispatcher.Invoke(() => ShowConflictModal(remote, rev));
+
+        _api.StateChanged += _stateChangedHandler;
+        _api.HydrationChanged += _hydrationChangedHandler;
+        _api.SyncStatusChanged += _syncStatusHandler;
+        _api.ConflictDetected += _conflictHandler;
 
         PreviewKeyDown += OnWindowPreviewKeyDown;
         StateChanged += (_, _) =>
@@ -109,9 +143,21 @@ public partial class MainWindow : Window
         _navButtons.Clear();
         _navActiveUpdaters.Clear();
 
+        var lastGroup = -1;
         for (var i = 0; i < NavItems.Length; i++)
         {
-            var (key, icon, label, _) = NavItems[i];
+            var (key, icon, label, _, group) = NavItems[i];
+            if (lastGroup != -1 && group != lastGroup)
+            {
+                NavStack.Children.Add(new Border
+                {
+                    Height = 1,
+                    Background = UiFactory.Brush("EdgeBrush"),
+                    Margin = new Thickness(10, 8, 10, 8),
+                    SnapsToDevicePixels = true
+                });
+            }
+            lastGroup = group;
             var shortcutNum = (i + 1).ToString();
 
             var row = new Grid();
@@ -155,8 +201,16 @@ public partial class MainWindow : Window
         }
     }
 
-    public void NavigateTo(string tab)
+    public void NavigateTo(string tab) => NavigateTo(tab, null);
+
+    public void NavigateTo(string tab, string? subTab)
     {
+        if (tab == "history") { tab = "profile"; subTab ??= "evolution"; }
+        else if (tab == "report") { tab = "reports"; }
+
+        if (tab == "profile" && !string.IsNullOrWhiteSpace(subTab))
+            _profileSubTab = subTab;
+
         if (_activeTrainingView is not null && tab != "training")
         {
             ShowConfirmModal(
@@ -169,13 +223,18 @@ public partial class MainWindow : Window
                     _pausedTrainingView = _activeTrainingView;
                     _activeTrainingView = null;
                     _ = _api.SendPresenceAsync(false);
-                    NavigateTo(tab);
+                    NavigateTo(tab, subTab);
                 });
             return;
         }
 
         if (Viewport.Content is DiaryView currentDiary && tab != "diary")
             currentDiary.FlushPendingSave();
+
+        var prevTab = _currentTab;
+        var prevIdx = Array.FindIndex(NavItems, n => n.Key == prevTab);
+        var nextIdx = Array.FindIndex(NavItems, n => n.Key == tab);
+        var navDirection = prevIdx >= 0 && nextIdx >= 0 ? Math.Sign(nextIdx - prevIdx) : 0;
 
         _currentTab = tab;
         foreach (var (k, btn) in _navButtons)
@@ -187,8 +246,11 @@ public partial class MainWindow : Window
         }
 
         var info = NavItems.FirstOrDefault(n => n.Key == tab);
-        BreadcrumbText.Text = string.IsNullOrEmpty(info.Path) ? $"~/{tab}" : info.Path;
-        RenderCurrentTab(animate: true);
+        var nextCrumb = tab == "profile" && _profileSubTab == "evolution"
+            ? "~/perfil/evolucao"
+            : (string.IsNullOrEmpty(info.Path) ? $"~/{tab}" : info.Path);
+        MotionKit.AnimateTerminalText(BreadcrumbText, nextCrumb, _api.Preferences.ReducedMotion);
+        RenderCurrentTab(animate: true, navDirection: navDirection);
         UpdateMiniHud();
     }
 
@@ -197,7 +259,8 @@ public partial class MainWindow : Window
         _pausedTrainingView = null;
         _currentTab = "training";
         foreach (var btn in _navButtons.Values) btn.Tag = null;
-        BreadcrumbText.Text = $"~/treino/{workout.Name.ToLowerInvariant()}";
+        foreach (var setActive in _navActiveUpdaters.Values) setActive(false);
+        MotionKit.AnimateTerminalText(BreadcrumbText, $"~/treino/{workout.Name.ToLowerInvariant()}", _api.Preferences.ReducedMotion);
 
         _activeTrainingView = new TrainingSessionView(
             _api,
@@ -213,7 +276,7 @@ public partial class MainWindow : Window
             closeModal: CloseModal);
 
         _ = _api.SendPresenceAsync(true, "treino em andamento");
-        MotionKit.TransitionViewport(Viewport, _activeTrainingView, _api.Preferences.ReducedMotion);
+        MotionKit.TransitionViewport(Viewport, _activeTrainingView, _api.Preferences.ReducedMotion, 1);
         UpdateMiniHud();
     }
 
@@ -224,10 +287,11 @@ public partial class MainWindow : Window
         _pausedTrainingView = null;
         _currentTab = "training";
         foreach (var btn in _navButtons.Values) btn.Tag = null;
-        BreadcrumbText.Text = $"~/treino/{_activeTrainingView.WorkoutName.ToLowerInvariant()}";
+        foreach (var setActive in _navActiveUpdaters.Values) setActive(false);
+        MotionKit.AnimateTerminalText(BreadcrumbText, $"~/treino/{_activeTrainingView.WorkoutName.ToLowerInvariant()}", _api.Preferences.ReducedMotion);
         _activeTrainingView.ResumeFromNavigation();
         _ = _api.SendPresenceAsync(true, "treino em andamento");
-        MotionKit.TransitionViewport(Viewport, _activeTrainingView, _api.Preferences.ReducedMotion);
+        MotionKit.TransitionViewport(Viewport, _activeTrainingView, _api.Preferences.ReducedMotion, 1);
         UpdateMiniHud();
     }
 
@@ -262,24 +326,93 @@ public partial class MainWindow : Window
             });
     }
 
-    private void RenderCurrentTab(bool animate = false)
+    private double CaptureCurrentScrollOffset() =>
+        (Viewport.Content as UserControl)?.Content is ScrollViewer sv ? sv.VerticalOffset : 0;
+
+    private void RenderCurrentTab(bool animate = false, bool preserveScroll = false, int navDirection = 0)
     {
+        var savedScroll = preserveScroll ? CaptureCurrentScrollOffset() : 0;
+
         UIElement nextView = _currentTab switch
         {
             "overview" => new OverviewView(_api, StartWorkout, NavigateTo, ShowModal, CloseModal),
             "workouts" => new WorkoutsView(_api, StartWorkout, ShowModal, CloseModal),
             "diary"    => new DiaryView(_api, ShowModal, CloseModal),
-            "history"  => new EvolutionView(_api, ShowModal, CloseModal),
-            "report"   => new ReportsView(_api),
+            "reports"  => new ReportsView(_api, embedded: false),
+            "profile"  => new ProfileView(_api, NavigateTo, ShowModal, CloseModal, _profileSubTab, s => { _profileSubTab = s; MotionKit.AnimateTerminalText(BreadcrumbText, s == "evolution" ? "~/perfil/evolucao" : "~/perfil", _api.Preferences.ReducedMotion); }),
             "mobile"   => new MobileView(_api, _enterPhoneOnly, ShowConfirmModal),
-            "settings" => new SettingsView(_api, _paths, ShowModal, CloseModal, UpdateChromeStatus),
+            "settings" => new SettingsView(_api, _paths, ShowModal, CloseModal, () => { ApplyAtmosphere(); UpdateChromeStatus(); }, ApplyThemeWithTransition),
             _          => new OverviewView(_api, StartWorkout, NavigateTo, ShowModal, CloseModal)
         };
 
+        if (preserveScroll && savedScroll > 0 && (nextView as UserControl)?.Content is ScrollViewer nextSv)
+            nextSv.Loaded += (_, _) => nextSv.ScrollToVerticalOffset(savedScroll);
+
         if (animate)
-            MotionKit.TransitionViewport(Viewport, nextView, _api.Preferences.ReducedMotion);
+            MotionKit.TransitionViewport(Viewport, nextView, _api.Preferences.ReducedMotion, navDirection);
         else
             Viewport.Content = nextView;
+    }
+
+    public void ApplyThemeWithTransition(string themeId)
+    {
+        var w = RootBorder.ActualWidth;
+        var h = RootBorder.ActualHeight;
+        if (_api.Preferences.ReducedMotion || w <= 1 || h <= 1)
+        {
+            SuiteThemes.Apply(themeId);
+            return;
+        }
+
+        var seq = ++_themeSweepSeq;
+        try
+        {
+            var dpi = VisualTreeHelper.GetDpi(RootBorder);
+            var pxW = Math.Max(1, (int)Math.Round(w * dpi.DpiScaleX));
+            var pxH = Math.Max(1, (int)Math.Round(h * dpi.DpiScaleY));
+            var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(pxW, pxH, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+            rtb.Render(RootBorder);
+            rtb.Freeze();
+
+            ThemeSnapshotImage.Source = rtb;
+            var clipRect = new RectangleGeometry(new Rect(0, 0, w, h));
+            ThemeSnapshotImage.Clip = clipRect;
+            ThemeSweepOverlay.Visibility = Visibility.Visible;
+
+            SuiteThemes.Apply(themeId);
+
+            var accentColor = SuiteThemes.Parse(SuiteThemes.Current.Accent);
+            ThemeSweepTrail.Background = new LinearGradientBrush(
+                Color.FromArgb(0x00, accentColor.R, accentColor.G, accentColor.B),
+                Color.FromArgb(0x48, accentColor.R, accentColor.G, accentColor.B),
+                90.0);
+
+            var ease = new System.Windows.Media.Animation.QuinticEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+            var duration = TimeSpan.FromMilliseconds(250);
+
+            var beamAnim = new System.Windows.Media.Animation.DoubleAnimation(-22, h, duration) { EasingFunction = ease };
+            var clipAnim = new System.Windows.Media.Animation.RectAnimation(
+                new Rect(0, 0, w, h),
+                new Rect(0, h, w, 0),
+                duration) { EasingFunction = ease };
+
+            beamAnim.Completed += (_, _) =>
+            {
+                if (seq != _themeSweepSeq) return;
+                ThemeSweepOverlay.Visibility = Visibility.Collapsed;
+                ThemeSnapshotImage.Source = null;
+                ThemeSnapshotImage.Clip = null;
+            };
+
+            ThemeSweepBeamTranslate.BeginAnimation(TranslateTransform.YProperty, beamAnim);
+            clipRect.BeginAnimation(RectangleGeometry.RectProperty, clipAnim);
+        }
+        catch
+        {
+            ThemeSweepOverlay.Visibility = Visibility.Collapsed;
+            ThemeSnapshotImage.Source = null;
+            SuiteThemes.Apply(themeId);
+        }
     }
 
     private int _modalAnimSeq;
@@ -389,7 +522,6 @@ public partial class MainWindow : Window
 
     private void UpdateChromeStatus()
     {
-        ApplyAtmosphere();
         var cycle = _api.GetCurrentCycle();
         StatusCenter.Text = $"[ ciclo: {cycle.Name.ToLowerInvariant()} · rev {_api.Revision} ]";
 
@@ -484,7 +616,7 @@ public partial class MainWindow : Window
                 }
             }
             btn.HorizontalContentAlignment = _sidebarCollapsed ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
-            btn.Padding = _sidebarCollapsed ? new Thickness(0, 12, 0, 12) : new Thickness(16, 12, 16, 12);
+            btn.Padding = _sidebarCollapsed ? new Thickness(0, 12, 2, 12) : new Thickness(16, 12, 16, 12);
         }
     }
 
@@ -531,8 +663,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnOpenCommandPalette(object sender, RoutedEventArgs e) => OpenCommandPalette();
-
     private void OpenCommandPalette()
     {
         var sp = new StackPanel();
@@ -547,8 +677,9 @@ public partial class MainWindow : Window
         var list = new StackPanel();
 
         var commands = new List<(string Label, string Hint, Action Run)>();
-        foreach (var (key, _, label, path) in NavItems)
+        foreach (var (key, _, label, path, _) in NavItems)
             commands.Add(($"ir para {label}", path, () => NavigateTo(key)));
+        commands.Add(("ir para perfil · evolução", "~/perfil/evolucao", () => NavigateTo("profile", "evolution")));
 
         foreach (var w in _api.GetCurrentCycle().Workouts)
             commands.Add(($"treinar: {w.Name.ToLowerInvariant()}", "iniciar", () => StartWorkout(w)));
@@ -602,11 +733,102 @@ public partial class MainWindow : Window
     private void OnMinimizeClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     private void OnMaxRestoreClick(object sender, RoutedEventArgs e) =>
         WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
-    private void OnCloseClick(object sender, RoutedEventArgs e) => _requestExit();
+    private void OnCloseClick(object sender, RoutedEventArgs e) => HandleCloseRequest();
 
     protected override void OnClosing(CancelEventArgs e)
     {
+        if (_allowClose) return;
         e.Cancel = true;
-        _requestExit();
+        HandleCloseRequest();
+    }
+
+    public void ForceCloseAndCleanup()
+    {
+        _allowClose = true;
+        SuiteThemes.ThemeChanged -= _themeChangedHandler;
+        _api.StateChanged -= _stateChangedHandler;
+        _api.HydrationChanged -= _hydrationChangedHandler;
+        _api.SyncStatusChanged -= _syncStatusHandler;
+        _api.ConflictDetected -= _conflictHandler;
+        _toasts.Dispose();
+        Viewport.Content = null;
+        Close();
+    }
+
+    private void HandleCloseRequest()
+    {
+        var behavior = _api.Preferences.CloseBehavior ?? "ask";
+        if (string.Equals(behavior, "exit", StringComparison.OrdinalIgnoreCase))
+        {
+            _requestExit();
+            return;
+        }
+        if (string.Equals(behavior, "server-only", StringComparison.OrdinalIgnoreCase))
+        {
+            _enterPhoneOnly();
+            return;
+        }
+
+        ShowCloseChoiceModal();
+    }
+
+    private void ShowCloseChoiceModal()
+    {
+        var sp = new StackPanel { MaxWidth = 460 };
+        sp.Children.Add(new TextBlock
+        {
+            Text = "> encerrar janela do routine?",
+            Style = UiFactory.StyleOf("SectionTitleStyle"),
+            Margin = new Thickness(0, 0, 0, 8)
+        });
+        sp.Children.Add(new TextBlock
+        {
+            Text = "escolha se deseja manter apenas o servidor leve na bandeja para o celular ou fechar tudo.",
+            Style = UiFactory.StyleOf("SecondaryTextStyle"),
+            Margin = new Thickness(0, 0, 0, 14)
+        });
+
+        var remember = false;
+        var rememberBtn = UiFactory.CreateButton("[ ] lembrar minha escolha (muda em ajustes)", () => { });
+        rememberBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+        rememberBtn.FontSize = 12;
+        rememberBtn.Margin = new Thickness(0, 0, 0, 14);
+        rememberBtn.Click += (_, _) =>
+        {
+            remember = !remember;
+            rememberBtn.Content = remember
+                ? "[x] lembrar minha escolha (muda em ajustes)"
+                : "[ ] lembrar minha escolha (muda em ajustes)";
+        };
+
+        void ApplyChoice(string choice)
+        {
+            if (remember)
+            {
+                _api.Preferences.CloseBehavior = choice;
+                _api.SavePreferences(_api.Preferences);
+            }
+            CloseModal();
+            if (choice == "server-only") _enterPhoneOnly();
+            else _requestExit();
+        }
+
+        var serverBtn = UiFactory.CreateButton("manter na bandeja (modo leve)", () => ApplyChoice("server-only"), "PrimaryButtonStyle");
+        serverBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+        serverBtn.Margin = new Thickness(0, 0, 0, 8);
+
+        var exitBtn = UiFactory.CreateButton("fechar definitivamente", () => ApplyChoice("exit"), "DangerButtonStyle");
+        exitBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+        exitBtn.Margin = new Thickness(0, 0, 0, 12);
+
+        sp.Children.Add(serverBtn);
+        sp.Children.Add(exitBtn);
+        sp.Children.Add(rememberBtn);
+
+        var cancelBtn = UiFactory.CreateButton("cancelar", CloseModal);
+        cancelBtn.HorizontalAlignment = HorizontalAlignment.Right;
+        sp.Children.Add(cancelBtn);
+
+        ShowModal(sp);
     }
 }

@@ -43,10 +43,12 @@ public static class ConstancyReliquary
         CycleData cycle,
         bool reducedMotion,
         Action onEditProfile,
-        Action<string, List<HistoryEntry>>? onSelectDay = null)
+        Action<string, List<HistoryEntry>>? onSelectDay = null,
+        Action? onOpenProfile = null)
     {
         var sp = new StackPanel();
-        var streak = TrainingEngine.CalculateStreak(state.History);
+        var streakInfo = TrainingEngine.CalculateStreakWithShields(state.History);
+        var streak = streakInfo.ActiveStreak;
         var tier = EvaluateTier(streak);
         var unlocked = tier.Milestone >= 5;
 
@@ -183,43 +185,97 @@ public static class ConstancyReliquary
         }
         sp.Children.Add(segGrid);
 
-        // Heatmap pixelado dos últimos 28 dias (4 linhas × 7 colunas)
-        sp.Children.Add(new TextBlock
+        // Heatmap pixelado Dom -> Sáb (4 semanas alinhadas)
+        var calHead = new Grid { Margin = new Thickness(0, 0, 0, 5) };
+        calHead.Children.Add(new TextBlock
         {
-            Text = "> últimos 28 dias",
-            Style = UiFactory.StyleOf("EyebrowStyle"),
-            Margin = new Thickness(0, 0, 0, 6)
+            Text = "> calendário (dom–sáb)",
+            Style = UiFactory.StyleOf("EyebrowStyle")
         });
+        if (streakInfo.AvailableShields > 0)
+        {
+            calHead.Children.Add(new TextBlock
+            {
+                Text = $"◈ escudos: {streakInfo.AvailableShields}/2",
+                Style = UiFactory.StyleOf("EyebrowStyle"),
+                Foreground = UiFactory.Brush("WarnBrush"),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                ToolTip = "Escudo de constância ganho a cada 5d seguidos (protege faltas automaticamente)"
+            });
+        }
+        sp.Children.Add(calHead);
 
         var trainedByDate = state.History
             .GroupBy(h => h.Date)
             .ToDictionary(g => g.Key, g => g.ToList());
 
         var today = DateOnly.FromDateTime(DateTime.Now);
-        var startDay = today.AddDays(-27);
+        var weekEnd = today.AddDays(6 - (int)today.DayOfWeek);
+        var startDay = weekEnd.AddDays(-27);
 
-        var heatGrid = new Grid { Margin = new Thickness(0, 0, 0, 16) };
+        var dowRow = new Grid { Margin = new Thickness(0, 0, 0, 3) };
+        var dows = new[] { "D", "S", "T", "Q", "Q", "S", "S" };
+        for (var c = 0; c < 7; c++)
+        {
+            dowRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var lbl = new TextBlock
+            {
+                Text = dows[c],
+                Style = UiFactory.StyleOf("EyebrowStyle"),
+                FontSize = 9.5,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            Grid.SetColumn(lbl, c);
+            dowRow.Children.Add(lbl);
+        }
+        sp.Children.Add(dowRow);
+
+        var heatGrid = new Grid { Margin = new Thickness(0, 0, 0, 14) };
         for (var c = 0; c < 7; c++) heatGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        for (var r = 0; r < 4; r++) heatGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(26) });
+        for (var r = 0; r < 4; r++) heatGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(24) });
 
         for (var i = 0; i < 28; i++)
         {
             var day = startDay.AddDays(i);
             var key = day.ToString("yyyy-MM-dd");
-            var hasWorkout = trainedByDate.TryGetValue(key, out var entries) && entries.Count > 0;
+            var isFuture = day > today;
+            var hasWorkout = false;
+            List<HistoryEntry>? entries = null;
+            if (!isFuture && trainedByDate.TryGetValue(key, out entries) && entries.Count > 0)
+                hasWorkout = true;
+            var isProtected = !isFuture && !hasWorkout && streakInfo.ProtectedDates.Contains(key);
             var isToday = day == today;
 
-            var baseBorder = isToday ? UiFactory.Brush("TextBrush") : (hasWorkout ? UiFactory.Brush("AccentDimBrush") : UiFactory.Brush("EdgeBrush"));
+            var bg = isFuture
+                ? Brushes.Transparent
+                : hasWorkout
+                    ? UiFactory.Brush("AccentBrush")
+                    : isProtected
+                        ? UiFactory.Brush("WarnSurfaceBrush")
+                        : UiFactory.Brush("BgDeepBrush");
+            var baseBorder = isToday
+                ? UiFactory.Brush("TextBrush")
+                : hasWorkout
+                    ? UiFactory.Brush("AccentDimBrush")
+                    : isProtected
+                        ? UiFactory.Brush("WarnBrush")
+                        : UiFactory.Brush("EdgeBrush");
+
             var cell = new Border
             {
                 Margin = new Thickness(2),
-                Background = hasWorkout ? UiFactory.Brush("AccentBrush") : UiFactory.Brush("BgDeepBrush"),
+                Background = bg,
                 BorderBrush = baseBorder,
                 BorderThickness = new Thickness(1),
+                Opacity = isFuture ? 0.35 : 1.0,
                 Cursor = hasWorkout ? System.Windows.Input.Cursors.Hand : System.Windows.Input.Cursors.Arrow,
-                ToolTip = hasWorkout
-                    ? $"{day:dd/MM}: {string.Join(", ", entries!.Select(e => e.WorkoutName))} (clique p/ resumo)"
-                    : $"{day:dd/MM}: sem treino"
+                ToolTip = isFuture
+                    ? $"{day:dd/MM/yyyy}: por vir"
+                    : hasWorkout
+                        ? $"{day:dd/MM/yyyy}: {string.Join(", ", entries!.Select(e => e.WorkoutName))} (clique p/ resumo)"
+                        : isProtected
+                            ? $"{day:dd/MM/yyyy}: protegido por escudo de constância"
+                            : $"{day:dd/MM/yyyy}: sem treino"
             };
             if (hasWorkout && onSelectDay is not null)
             {
@@ -235,26 +291,48 @@ public static class ConstancyReliquary
         }
         sp.Children.Add(heatGrid);
 
-        // Rodapé do Relicário: peso atual + botão discreto
+        // Rodapé do Relicário: peso atual + altura normalizada em m + botões
         var foot = new Grid();
         foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         foot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         foot.Children.Add(new TextBlock
         {
-            Text = $"peso: {state.Profile.Weight:0.#} kg · {state.Profile.Height:0.#} cm",
+            Text = $"peso: {state.Profile.Weight:0.#} kg · {TrainingEngine.FormatHeightBr(state.Profile.Height)}",
             Style = UiFactory.StyleOf("EyebrowStyle"),
             VerticalAlignment = VerticalAlignment.Center
         });
+        var footBtns = new StackPanel { Orientation = Orientation.Horizontal };
+        if (onOpenProfile is not null)
+        {
+            var badgesBtn = UiFactory.CreateButton("selos", onOpenProfile);
+            badgesBtn.Padding = new Thickness(8, 3, 8, 3);
+            badgesBtn.Margin = new Thickness(0, 0, 6, 0);
+            footBtns.Children.Add(badgesBtn);
+        }
         var editBtn = UiFactory.CreateButton("editar", onEditProfile);
         editBtn.Padding = new Thickness(8, 3, 8, 3);
-        Grid.SetColumn(editBtn, 1);
-        foot.Children.Add(editBtn);
+        footBtns.Children.Add(editBtn);
+        Grid.SetColumn(footBtns, 1);
+        foot.Children.Add(footBtns);
         sp.Children.Add(foot);
 
         var cardBorder = unlocked
             ? (tier.IsGoldTier ? UiFactory.Brush("WarnBrush") : UiFactory.Brush("AccentDimBrush"))
             : UiFactory.Brush("EdgeBrush");
         return UiFactory.CreateCard(sp, margin: new Thickness(0), borderBrush: cardBorder, tacticalCorners: true);
+    }
+
+    private static readonly BitmapImage RoutineLogo = CreateFrozenLogo();
+
+    private static BitmapImage CreateFrozenLogo()
+    {
+        var bmp = new BitmapImage();
+        bmp.BeginInit();
+        bmp.UriSource = new Uri("pack://application:,,,/Assets/routine.png");
+        bmp.CacheOption = BitmapCacheOption.OnLoad;
+        bmp.EndInit();
+        bmp.Freeze();
+        return bmp;
     }
 
     /// <summary>
@@ -280,7 +358,7 @@ public static class ConstancyReliquary
 
             var img = new Image
             {
-                Source = new BitmapImage(new Uri("pack://application:,,,/Assets/routine.png")),
+                Source = RoutineLogo,
                 Width = 36,
                 Height = 36
             };
@@ -323,6 +401,10 @@ public static class ConstancyReliquary
         private readonly DispatcherTimer _timer;
         private readonly Stopwatch _clock = Stopwatch.StartNew();
 
+        private SolidColorBrush? _primaryBrush;
+        private SolidColorBrush? _brightBrush;
+        private string? _cachedThemeId;
+
         public PixelAuraElement(int milestone, bool reducedMotion)
         {
             _milestone = milestone;
@@ -336,8 +418,13 @@ public static class ConstancyReliquary
             };
             _timer.Tick += (_, _) => InvalidateVisual();
 
-            Loaded += (_, _) => { if (!_reducedMotion) _timer.Start(); };
+            Loaded += (_, _) => { if (!_reducedMotion && IsVisible) _timer.Start(); };
             Unloaded += (_, _) => _timer.Stop();
+            IsVisibleChanged += (_, _) =>
+            {
+                if (IsVisible && !_reducedMotion && IsLoaded) _timer.Start();
+                else _timer.Stop();
+            };
         }
 
         protected override void OnRender(DrawingContext dc)
@@ -347,10 +434,16 @@ public static class ConstancyReliquary
             if (w <= 0 || h <= 0) return;
 
             var p = SuiteThemes.Current;
-            var primary = new SolidColorBrush(SuiteThemes.Parse(_milestone >= 21 ? p.Warn : p.Accent));
-            var bright = new SolidColorBrush(SuiteThemes.Parse(p.FieldCrest));
-            primary.Freeze();
-            bright.Freeze();
+            if (_cachedThemeId != p.Id || _primaryBrush is null || _brightBrush is null)
+            {
+                _primaryBrush = new SolidColorBrush(SuiteThemes.Parse(_milestone >= 21 ? p.Warn : p.Accent));
+                _brightBrush = new SolidColorBrush(SuiteThemes.Parse(p.FieldCrest));
+                _primaryBrush.Freeze();
+                _brightBrush.Freeze();
+                _cachedThemeId = p.Id;
+            }
+            var primary = _primaryBrush;
+            var bright = _brightBrush;
 
             // 4 cantos pixelados externos + faíscas orbitando o perímetro 52×52
             dc.DrawRectangle(primary, null, new Rect(0, 0, 3, 3));

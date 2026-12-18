@@ -166,6 +166,46 @@ test("API persists, rejects stale writes, streams updates and survives restart",
     await new Promise((r) => server.close(r));
     server = await start();
     assert.equal((await (await request("/api/state")).json()).revision, 2);
+
+    // Atomic hydration config, add and undo
+    const cfgRes = await request("/api/hydration", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "config",
+        goalMl: 3500,
+        presetMl: 500,
+        presetName: "garrafa 500 ml",
+      }),
+    });
+    assert.equal(cfgRes.status, 200);
+    const cfgData = await cfgRes.json();
+    assert.equal(cfgData.revision, 3);
+    assert.equal(cfgData.hydration.goalMl, 3500);
+
+    const addRes = await request("/api/hydration", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "add", date: "2026-12-13", ml: 500 }),
+    });
+    assert.equal(addRes.status, 200);
+    assert.equal((await addRes.json()).day.totalMl, 500);
+
+    const undoRes = await request("/api/hydration", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "undo", date: "2026-12-13" }),
+    });
+    assert.equal(undoRes.status, 200);
+    assert.equal((await undoRes.json()).day.totalMl, 0);
+
+    const badHyd = await request("/api/hydration", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "add", date: "2026-12-13", ml: 99999 }),
+    });
+    assert.equal(badHyd.status, 400);
+
     const control = JSON.parse(
       await fs.readFile(path.join(dir, ".runtime", "server-control.json")),
     );

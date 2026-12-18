@@ -138,14 +138,48 @@ function stateChanges(base, next) {
           id,
           before: old.get(id),
           after: updated.get(id),
-          label:
-            key === "diary"
-              ? `Diário ${id}`
-              : key === "history"
-                ? `Treino ${updated.get(id)?.workout?.name || old.get(id)?.workout?.name || id}`
-                : `Ciclo ${updated.get(id)?.name || old.get(id)?.name || id}`,
+        label:
+          key === "diary"
+            ? `Diário ${typeof fmtDateBr === "function" ? fmtDateBr(id) : id.split("-").reverse().join("/")}`
+            : key === "history"
+              ? `Treino ${updated.get(id)?.workout?.name || old.get(id)?.workout?.name || id}`
+              : `Ciclo ${updated.get(id)?.name || old.get(id)?.name || id}`,
         });
     }
+  }
+  const bH = base?.hydration || {},
+    nH = next?.hydration || {};
+  if (
+    bH.goalMl !== nH.goalMl ||
+    bH.presetMl !== nH.presetMl ||
+    bH.presetName !== nH.presetName
+  ) {
+    changes.push({
+      key: "hydrationConfig",
+      before: {
+        goalMl: bH.goalMl,
+        presetMl: bH.presetMl,
+        presetName: bH.presetName,
+      },
+      after: {
+        goalMl: nH.goalMl,
+        presetMl: nH.presetMl,
+        presetName: nH.presetName,
+      },
+      label: "Configuração de hidratação",
+    });
+  }
+  const hDaysOld = new Map(Object.entries(bH.days || {}));
+  const hDaysNew = new Map(Object.entries(nH.days || {}));
+  for (const id of new Set([...hDaysOld.keys(), ...hDaysNew.keys()])) {
+    if (!same(hDaysOld.get(id), hDaysNew.get(id)))
+      changes.push({
+        key: "hydrationDay",
+        id,
+        before: hDaysOld.get(id),
+        after: hDaysNew.get(id),
+        label: `Hidratação ${typeof fmtDateBr === "function" ? fmtDateBr(id) : id.split("-").reverse().join("/")}`,
+      });
   }
   return changes;
 }
@@ -155,6 +189,48 @@ function mergeState(base, next, remote, choice) {
     conflicts = [];
   for (const change of stateChanges(base, next)) {
     const { key, id, after, before } = change;
+    if (key === "hydrationConfig") {
+      const curCfg = {
+        goalMl: remote.hydration?.goalMl,
+        presetMl: remote.hydration?.presetMl,
+        presetName: remote.hydration?.presetName,
+      };
+      const conflict = !same(curCfg, before) && !same(curCfg, after);
+      if (conflict) {
+        conflicts.push(change);
+        if (choice !== "local") continue;
+      }
+      merged.hydration = merged.hydration || {
+        goalMl: 3000,
+        presetMl: 1000,
+        presetName: "garrafa 1L",
+        days: {},
+      };
+      if (after.goalMl !== undefined) merged.hydration.goalMl = after.goalMl;
+      if (after.presetMl !== undefined)
+        merged.hydration.presetMl = after.presetMl;
+      if (after.presetName !== undefined)
+        merged.hydration.presetName = after.presetName;
+      continue;
+    }
+    if (key === "hydrationDay") {
+      const curDay = remote.hydration?.days?.[id];
+      const conflict = !same(curDay, before) && !same(curDay, after);
+      if (conflict) {
+        conflicts.push(change);
+        if (choice !== "local") continue;
+      }
+      merged.hydration = merged.hydration || {
+        goalMl: 3000,
+        presetMl: 1000,
+        presetName: "garrafa 1L",
+        days: {},
+      };
+      merged.hydration.days = merged.hydration.days || {};
+      if (after === undefined) delete merged.hydration.days[id];
+      else merged.hydration.days[id] = clone(after);
+      continue;
+    }
     const current =
       id === undefined
         ? remote[key]
@@ -215,8 +291,20 @@ function syncLabel() {
   return "Salvo no PC · sincronizado";
 }
 function updateSyncStatus() {
-  const label = syncLabel();
-  const clean = connected && !outbox && !localWorkPending(true);
+  const dirtyStorage = localWorkPending(true);
+  const dirtyWork = dirtyStorage || busy;
+  const label = busy
+    ? "Sincronizando…"
+    : outbox
+      ? syncConflict
+        ? "Há alterações em conflito · revise antes de sincronizar"
+        : "Salvo neste aparelho · aguardando sincronização com o PC"
+      : !connected
+        ? "Sem conexão com o PC · preenchimento guardado neste aparelho"
+        : dirtyWork
+          ? "Guardado neste aparelho · alterações ainda não enviadas"
+          : "Salvo no PC · sincronizado";
+  const clean = connected && !outbox && !dirtyStorage;
   const panel = $("#syncPanel"),
     nextState = clean ? "clean" : "pending";
   if (panel && panel.dataset.state !== nextState)
@@ -288,7 +376,7 @@ function updateSyncStatus() {
   try {
     window.chrome?.webview?.postMessage({
       type: "routine-pending",
-      pending: localWorkPending(),
+      pending: dirtyWork,
     });
   } catch {}
   clearTimeout(presenceDelay);
@@ -487,6 +575,14 @@ async function retryPending() {
   }
 }
 function describeConflictValue(change, value) {
+  if (change.key === "hydrationConfig")
+    return value
+      ? `Meta diária: ${value.goalMl || 3000} ml\nRecipiente padrão: ${value.presetMl || 1000} ml (${value.presetName || "garrafa"})`
+      : "Configuração padrão";
+  if (change.key === "hydrationDay")
+    return value
+      ? `Total: ${value.totalMl || 0} ml (${(value.entries || []).length} registros)`
+      : "Sem registros de água.";
   if (!value) return "Registro ausente.";
   if (change.key === "diary")
     return (
@@ -496,14 +592,18 @@ function describeConflictValue(change, value) {
       "\nSituação: " +
       (value.status === "complete" ? "Finalizado" : "Rascunho")
     );
-  if (change.key === "profile")
-    return `Altura: ${value.height} m\nPeso: ${value.weight} kg\nObservações: ${value.notes || "Sem observações"}`;
+  if (change.key === "profile") {
+    const h = typeof normalizeHeightMeters === "function" ? normalizeHeightMeters(value.height) : value.height;
+    return `Altura: ${Number.isFinite(h) ? h.toFixed(2) : value.height} m\nPeso: ${value.weight} kg\nObservações: ${value.notes || "Sem observações"}`;
+  }
   if (change.key === "goals" || change.key === "favorites")
     return value.map((goal) => goal.name).join("\n");
   if (change.key === "cycles")
     return `${value.name} · meta de ${value.goal} treinos\n${value.workouts.map((workout) => workout.name + ": " + workout.exercises.length + " exercícios").join("\n")}`;
-  if (change.key === "history")
-    return `${value.workout.name} · ${value.date}\n${value.results.map((result) => result.name + ", série " + result.series + ": " + result.actual + (result.type === "time" ? "s" : " reps")).join("\n")}\n${value.notes || "Sem observações"}`;
+  if (change.key === "history") {
+    const dStr = typeof fmtDateBr === "function" ? fmtDateBr(value.date) : value.date;
+    return `${value.workout.name} · ${dStr}\n${value.results.map((result) => result.name + ", série " + result.series + ": " + result.actual + (result.type === "time" ? "s" : " reps")).join("\n")}\n${value.notes || "Sem observações"}`;
+  }
   return (
     state.cycles.find((cycle) => cycle.id === value)?.name ||
     "Ciclo selecionado"

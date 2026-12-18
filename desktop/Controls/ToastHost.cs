@@ -20,16 +20,23 @@ public static class ToastHub
     public static void Error(string message) => Posted?.Invoke(message, "error");
 }
 
-public sealed class ToastHost
+public sealed class ToastHost : IDisposable
 {
     private readonly StackPanel _container;
     private readonly Func<bool> _isReducedMotion;
+    private readonly Action<string, string> _handler;
 
     public ToastHost(StackPanel container, Func<bool> isReducedMotion)
     {
         _container = container;
         _isReducedMotion = isReducedMotion;
-        ToastHub.Posted += (msg, kind) => _container.Dispatcher.Invoke(() => Show(msg, kind));
+        _handler = (msg, kind) => _container.Dispatcher.Invoke(() => Show(msg, kind));
+        ToastHub.Posted += _handler;
+    }
+
+    public void Dispose()
+    {
+        ToastHub.Posted -= _handler;
     }
 
     public void Show(string message, string kind = "ok")

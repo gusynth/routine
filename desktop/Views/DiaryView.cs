@@ -17,6 +17,14 @@ namespace RoutineDesktop.Views;
 /// </summary>
 public sealed class DiaryView : UserControl
 {
+    private static readonly string[] EssentialMeals =
+    [
+        "Café da Manhã",
+        "Almoço",
+        "Café da Tarde",
+        "Janta"
+    ];
+    private const string ExtraMeal = "Lanches/Doces extras";
     private static readonly string[] MealNames =
     [
         "Café da Manhã",
@@ -38,6 +46,7 @@ public sealed class DiaryView : UserControl
     private readonly Dictionary<string, TextBlock> _mealCheckLabels = [];
     private readonly Dictionary<string, Border> _mealCards = [];
     private readonly Dictionary<string, bool> _goalStates = [];
+    private readonly List<Action> _goalVisualUpdaters = [];
     private readonly List<Border> _progressSegments = [];
 
     private TextBlock? _statusHint;
@@ -45,6 +54,13 @@ public sealed class DiaryView : UserControl
     private TextBlock? _summaryCountsText;
     private TextBlock? _dayStatusBadgeText;
     private Border? _dayStatusBadge;
+    private Border? _goalsReminderBanner;
+    private TextBlock? _goalsReminderText;
+    private Button? _finishBtn;
+    private Button? _copyAiBtn;
+    private Button? _draftBtn;
+    private TextBlock? _pendingNoticeText;
+    private HydrationWidget? _hydrationWidget;
     private string _currentStatus = "";
     private bool _savingSelf;
     private int _lastSelfSavedRevision = -1;
@@ -74,8 +90,11 @@ public sealed class DiaryView : UserControl
         _ = SaveEntryAsync(_currentStatus == "complete" ? "complete" : "draft");
     }
 
+    public void SyncHydration() => _hydrationWidget?.SyncFromState(instant: false);
+
     public void HandleExternalStateChanged()
     {
+        _hydrationWidget?.SyncFromState();
         if (_savingSelf || _api.Revision == _lastSelfSavedRevision) return;
         if (_autosaveTimer.IsEnabled || _mealInputs.Values.Any(tb => tb.IsKeyboardFocused))
         {
@@ -103,6 +122,7 @@ public sealed class DiaryView : UserControl
         _mealCheckLabels.Clear();
         _mealCards.Clear();
         _goalStates.Clear();
+        _goalVisualUpdaters.Clear();
         _progressSegments.Clear();
 
         var scroller = UiFactory.CreateCenteredPage(out var root, maxWidth: 1280);
@@ -149,7 +169,7 @@ public sealed class DiaryView : UserControl
 
         leftHead.Children.Add(new TextBlock
         {
-            Text = "> registro das 5 refeições",
+            Text = "> 4 refeições essenciais + extras opcional",
             Style = UiFactory.StyleOf("EyebrowStyle"),
             VerticalAlignment = VerticalAlignment.Center
         });
@@ -177,10 +197,12 @@ public sealed class DiaryView : UserControl
         Grid.SetColumn(leftStack, 0);
         mainGrid.Children.Add(leftStack);
 
-        // COLUNA DIREITA: Resumo Fixo + Metas Clicáveis
+        // COLUNA DIREITA: Resumo Fixo + Metas Clicáveis + Hidratação do dia
         var rightStack = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
         rightStack.Children.Add(BuildSummaryCard());
         rightStack.Children.Add(BuildGoalsCard());
+        _hydrationWidget = new HydrationWidget(_api, DateKey, compact: true, _showModal, _closeModal);
+        rightStack.Children.Add(_hydrationWidget);
         Grid.SetColumn(rightStack, 2);
         mainGrid.Children.Add(rightStack);
 
@@ -264,10 +286,11 @@ public sealed class DiaryView : UserControl
         _mealCheckLabels[meal] = checkLbl;
         titleRow.Children.Add(checkLbl);
 
+        var isExtra = meal == ExtraMeal;
         titleRow.Children.Add(new TextBlock
         {
-            Text = $"{index:00} · {meal.ToLowerInvariant()}",
-            Foreground = UiFactory.Brush("TextBrush"),
+            Text = isExtra ? $"{index:00} · {meal.ToLowerInvariant()} (opcional)" : $"{index:00} · {meal.ToLowerInvariant()}",
+            Foreground = UiFactory.Brush(isExtra ? "SecondaryBrush" : "TextBrush"),
             FontWeight = FontWeights.SemiBold,
             FontSize = 12.5,
             VerticalAlignment = VerticalAlignment.Center
@@ -373,9 +396,9 @@ public sealed class DiaryView : UserControl
         metricRow.Children.Add(_summaryCountsText);
         sp.Children.Add(metricRow);
 
-        // Barra segmentada de 5 refeições
+        // Barra segmentada das 4 refeições essenciais
         var segGrid = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-        for (var i = 0; i < MealNames.Length; i++)
+        for (var i = 0; i < EssentialMeals.Length; i++)
         {
             segGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             var seg = new Border
@@ -391,32 +414,55 @@ public sealed class DiaryView : UserControl
         }
         sp.Children.Add(segGrid);
 
-        // Ações empilhadas (limpas e diretas)
-        var finishBtn = UiFactory.CreateButton("✓  finalizar diário", async () =>
+        _pendingNoticeText = new TextBlock
         {
-            _currentStatus = "complete";
-            await SaveEntryAsync("complete");
-            ToastHub.Ok("diário finalizado");
-            Render();
-        }, "PrimaryButtonStyle");
-        finishBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
-        finishBtn.Margin = new Thickness(0, 0, 0, 8);
-        sp.Children.Add(finishBtn);
+            Style = UiFactory.StyleOf("SecondaryTextStyle"),
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+        sp.Children.Add(_pendingNoticeText);
 
-        var copyAiBtn = UiFactory.CreateButton("copiar markdown p/ ia ↗", CopyMarkdown);
-        copyAiBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
-        copyAiBtn.Margin = new Thickness(0, 0, 0, 8);
-        sp.Children.Add(copyAiBtn);
+        _goalsReminderText = new TextBlock
+        {
+            Foreground = UiFactory.Brush("WarnBrush"),
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap
+        };
+        _goalsReminderBanner = new Border
+        {
+            Background = UiFactory.Brush("WarnSurfaceBrush"),
+            BorderBrush = UiFactory.Brush("WarnBrush"),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(10, 7, 10, 7),
+            Margin = new Thickness(0, 0, 0, 10),
+            Visibility = Visibility.Collapsed,
+            Child = _goalsReminderText
+        };
+        sp.Children.Add(_goalsReminderBanner);
 
-        var draftBtn = UiFactory.CreateButton("salvar rascunho", async () =>
+        // Ações com revelação progressiva: finalizar só em 4/4 essenciais; copiar p/ IA só após finalizar
+        _finishBtn = UiFactory.CreateButton("✓  finalizar diário", () => _ = RequestFinishDiaryAsync(), "PrimaryButtonStyle");
+        _finishBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _finishBtn.Margin = new Thickness(0, 0, 0, 8);
+        _finishBtn.Visibility = Visibility.Collapsed;
+        sp.Children.Add(_finishBtn);
+
+        _copyAiBtn = UiFactory.CreateButton("copiar dia p/ ia ↗", CopyMarkdown, "PrimaryButtonStyle");
+        _copyAiBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _copyAiBtn.Margin = new Thickness(0, 0, 0, 8);
+        _copyAiBtn.Visibility = Visibility.Collapsed;
+        sp.Children.Add(_copyAiBtn);
+
+        _draftBtn = UiFactory.CreateButton("salvar rascunho", async () =>
         {
             _currentStatus = "draft";
             await SaveEntryAsync("draft");
             ToastHub.Ok("rascunho salvo");
         });
-        draftBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
-        draftBtn.Margin = new Thickness(0, 0, 0, 10);
-        sp.Children.Add(draftBtn);
+        _draftBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _draftBtn.Margin = new Thickness(0, 0, 0, 10);
+        sp.Children.Add(_draftBtn);
 
         _statusHint = new TextBlock
         {
@@ -514,6 +560,7 @@ public sealed class DiaryView : UserControl
         }
 
         ApplyVisual();
+        _goalVisualUpdaters.Add(ApplyVisual);
 
         chip.MouseEnter += (_, _) =>
         {
@@ -541,12 +588,17 @@ public sealed class DiaryView : UserControl
 
     private void RefreshLiveIndicators()
     {
-        var filledMeals = 0;
+        var filledEssential = 0;
+        var hasExtra = false;
         for (var i = 0; i < MealNames.Length; i++)
         {
             var meal = MealNames[i];
             var hasText = _mealInputs.TryGetValue(meal, out var tb) && !string.IsNullOrWhiteSpace(tb.Text);
-            if (hasText) filledMeals++;
+            if (hasText)
+            {
+                if (meal == ExtraMeal) hasExtra = true;
+                else filledEssential++;
+            }
 
             if (_mealCheckLabels.TryGetValue(meal, out var lbl))
             {
@@ -560,29 +612,75 @@ public sealed class DiaryView : UserControl
         }
 
         var doneGoals = _api.State.Goals.Count(g => _goalStates.TryGetValue(g.Id, out var v) && v);
-        var pct = (int)Math.Round(filledMeals * 100.0 / MealNames.Length);
+        var pct = (int)Math.Round(filledEssential * 100.0 / EssentialMeals.Length);
+        var extraTag = hasExtra ? " (+ extras)" : "";
 
         if (_summaryPctText is not null) _summaryPctText.Text = $"{pct}%";
         if (_summaryCountsText is not null)
-            _summaryCountsText.Text = $"{filledMeals}/{MealNames.Length} refeições\n{doneGoals}/{_api.State.Goals.Count} metas";
+            _summaryCountsText.Text = $"{filledEssential}/{EssentialMeals.Length} essenciais{extraTag}\n{doneGoals}/{_api.State.Goals.Count} metas";
 
         for (var i = 0; i < _progressSegments.Count; i++)
         {
-            var lit = i < filledMeals;
+            var lit = i < filledEssential;
             _progressSegments[i].Background = lit ? UiFactory.Brush("AccentBrush") : UiFactory.Brush("BgDeepBrush");
             _progressSegments[i].BorderBrush = lit ? UiFactory.Brush("AccentDimBrush") : UiFactory.Brush("EdgeBrush");
         }
 
+        var allEssentialDone = filledEssential >= EssentialMeals.Length;
+        if (!allEssentialDone && _currentStatus == "complete")
+            _currentStatus = "draft";
+        var isComplete = _currentStatus == "complete";
+
+        if (_pendingNoticeText is not null)
+        {
+            if (isComplete)
+                _pendingNoticeText.Visibility = Visibility.Collapsed;
+            else if (allEssentialDone)
+            {
+                _pendingNoticeText.Text = "todas as 4 refeições essenciais preenchidas. finalize o diário para liberar a cópia p/ ia.";
+                _pendingNoticeText.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                var missing = EssentialMeals.Length - filledEssential;
+                _pendingNoticeText.Text = $"preencha {(missing == 1 ? "mais 1 refeição essencial" : $"mais {missing} refeições essenciais")} para liberar finalizar diário (extras é opcional).";
+                _pendingNoticeText.Visibility = Visibility.Visible;
+            }
+        }
+
+        if (_finishBtn is not null)
+            _finishBtn.Visibility = (allEssentialDone && !isComplete) ? Visibility.Visible : Visibility.Collapsed;
+
+        if (_copyAiBtn is not null)
+            _copyAiBtn.Visibility = isComplete ? Visibility.Visible : Visibility.Collapsed;
+
+        if (_draftBtn is not null)
+            _draftBtn.Visibility = isComplete ? Visibility.Collapsed : Visibility.Visible;
+
+        if (_goalsReminderBanner is not null && _goalsReminderText is not null)
+        {
+            var uncheckedGoals = Math.Max(0, _api.State.Goals.Count - doneGoals);
+            if (!isComplete && _api.State.Goals.Count > 0 && uncheckedGoals > 0)
+            {
+                _goalsReminderText.Text = $"lembrete: {uncheckedGoals} {(uncheckedGoals == 1 ? "meta do dia ainda desmarcada" : "metas do dia ainda desmarcadas")} — confira antes de finalizar.";
+                _goalsReminderBanner.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                _goalsReminderBanner.Visibility = Visibility.Collapsed;
+            }
+        }
+
         if (_dayStatusBadge is not null && _dayStatusBadgeText is not null)
         {
-            if (_currentStatus == "complete")
+            if (isComplete)
             {
                 _dayStatusBadge.Background = UiFactory.Brush("AccentSurfaceBrush");
                 _dayStatusBadge.BorderBrush = UiFactory.Brush("AccentBrush");
                 _dayStatusBadgeText.Foreground = UiFactory.Brush("AccentBrush");
                 _dayStatusBadgeText.Text = "finalizado";
             }
-            else if (_currentStatus == "draft" || filledMeals > 0 || doneGoals > 0)
+            else if (_currentStatus == "draft" || filledEssential > 0 || hasExtra || doneGoals > 0)
             {
                 _dayStatusBadge.Background = UiFactory.Brush("WarnSurfaceBrush");
                 _dayStatusBadge.BorderBrush = UiFactory.Brush("WarnBrush");
@@ -624,6 +722,104 @@ public sealed class DiaryView : UserControl
             }
         }
         ToastHub.Ok(copied > 0 ? $"{copied} refeições copiadas de ontem" : "ontem não tinha refeições registradas");
+    }
+
+    private async Task CompleteDiaryAsync()
+    {
+        _currentStatus = "complete";
+        await SaveEntryAsync("complete");
+        ToastHub.Ok("diário finalizado · botão copiar liberado");
+        RefreshLiveIndicators();
+    }
+
+    private async Task RequestFinishDiaryAsync()
+    {
+        var uncheckedGoals = _api.State.Goals.Where(g => !(_goalStates.TryGetValue(g.Id, out var v) && v)).ToList();
+        if (uncheckedGoals.Count == 0)
+        {
+            await CompleteDiaryAsync();
+            return;
+        }
+
+        OpenGoalsFinishModal(uncheckedGoals.Count);
+    }
+
+    private void OpenGoalsFinishModal(int uncheckedCount)
+    {
+        var sp = new StackPanel();
+        sp.Children.Add(new TextBlock
+        {
+            Text = "> conferir metas antes de finalizar",
+            Style = UiFactory.StyleOf("SectionTitleStyle"),
+            Margin = new Thickness(0, 0, 0, 8)
+        });
+        sp.Children.Add(new TextBlock
+        {
+            Text = $"você ainda deixou {uncheckedCount} {(uncheckedCount == 1 ? "meta desmarcada" : "metas desmarcadas")} hoje. marque abaixo o que cumpriu ou finalize assim mesmo:",
+            Style = UiFactory.StyleOf("SecondaryTextStyle"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 12)
+        });
+
+        var list = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
+        foreach (var goal in _api.State.Goals)
+        {
+            var g = goal;
+            var mark = new TextBlock { FontWeight = FontWeights.Bold, FontSize = 12, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+            var label = new TextBlock { Text = g.Name, FontSize = 12.5, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.Children.Add(mark);
+            Grid.SetColumn(label, 1);
+            row.Children.Add(label);
+
+            var chip = new Border
+            {
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(10, 8, 10, 8),
+                Margin = new Thickness(0, 0, 0, 6),
+                Cursor = Cursors.Hand,
+                SnapsToDevicePixels = true,
+                Child = row
+            };
+
+            void PaintChip()
+            {
+                var active = _goalStates.TryGetValue(g.Id, out var v) && v;
+                chip.Background = active ? UiFactory.Brush("AccentSurfaceBrush") : UiFactory.Brush("BgDeepBrush");
+                chip.BorderBrush = active ? UiFactory.Brush("AccentBrush") : UiFactory.Brush("EdgeStrongBrush");
+                mark.Text = active ? "[✓]" : "[ ]";
+                mark.Foreground = active ? UiFactory.Brush("AccentBrush") : UiFactory.Brush("MetaBrush");
+                label.Foreground = active ? UiFactory.Brush("TextBrush") : UiFactory.Brush("SecondaryBrush");
+            }
+
+            PaintChip();
+            chip.MouseLeftButtonUp += (_, _) =>
+            {
+                _goalStates[g.Id] = !(_goalStates.TryGetValue(g.Id, out var cur) && cur);
+                PaintChip();
+                foreach (var updater in _goalVisualUpdaters) updater();
+                ScheduleAutosave();
+                RefreshLiveIndicators();
+            };
+            list.Children.Add(chip);
+        }
+        sp.Children.Add(list);
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var cancel = UiFactory.CreateButton("voltar", _closeModal);
+        cancel.Margin = new Thickness(0, 0, 8, 0);
+        var finish = UiFactory.CreateButton("✓ finalizar diário", async () =>
+        {
+            _closeModal();
+            await CompleteDiaryAsync();
+        }, "PrimaryButtonStyle");
+        actions.Children.Add(cancel);
+        actions.Children.Add(finish);
+        sp.Children.Add(actions);
+
+        _showModal(sp);
     }
 
     private DiaryEntry CollectCurrentEntry(string status)

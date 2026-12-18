@@ -6,8 +6,10 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationIcon>../assets/routine.ico</ApplicationIcon>
+    <ApplicationManifest>../installer/app.manifest</ApplicationManifest>
+    <SatelliteResourceLanguages>pt-BR;en</SatelliteResourceLanguages>
     <AssemblyName>RoutineDesktop</AssemblyName>
-    <Version>1.1.1</Version>
+    <Version>1.2.0</Version>
     <RootNamespace>RoutineDesktop</RootNamespace>
     <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
   </PropertyGroup>
@@ -27,5 +29,15 @@
     <Resource Include="../assets/routine.png" Link="Assets/routine.png" />
     <Resource Include="../assets/routine.ico" Link="Assets/routine.ico" />
     <Resource Include="../assets/routine-tray.ico" Link="Assets/routine-tray.ico" />
+    <Resource Include="../public/badges/*.png" Link="Assets/Badges/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../installer/Entry.cs" Link="Installer/Entry.cs" />
+    <Compile Include="../installer/InstallEngine.cs" Link="Installer/InstallEngine.cs" />
+    <Compile Include="../installer/PayloadOverlay.cs" Link="Installer/PayloadOverlay.cs" />
+    <Compile Include="../installer/WindowsIntegration.cs" Link="Installer/WindowsIntegration.cs" />
+    <Compile Include="../installer/SetupWindow.xaml.cs" Link="Installer/SetupWindow.xaml.cs" />
+    <Page Include="../installer/SetupWindow.xaml" Link="Installer/SetupWindow.xaml" />
   </ItemGroup>
 </Project>

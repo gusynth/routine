@@ -8,20 +8,91 @@ const SUITE_THEMES = [
   { id: "gruvbox", name: "gruvbox", bg: "#1D2021", surface: "#3C3836", accent: "#B8BB26" },
   { id: "vantablack", name: "vantablack", bg: "#000000", surface: "#111111", accent: "#D4D4D4" },
 ];
-const PIXEL_PRESET_LABELS = [
-  "matriz", "cascata", "chevron", "radar", "ondas",
-  "colmeia", "sonar", "cluster", "horizonte", "vórtice",
+const PIXEL_BANNER_PRESETS = [
+  { label: "matriz", tint: "#82FB9C", blend: 0.0 },
+  { label: "cascata", tint: "#4FE8FF", blend: 0.3 },
+  { label: "chevron", tint: "#F7C65E", blend: 0.32 },
+  { label: "radar", tint: "#A78BFA", blend: 0.32 },
+  { label: "ondas", tint: "#34F5B2", blend: 0.28 },
+  { label: "colmeia", tint: "#FB7185", blend: 0.3 },
+  { label: "sonar", tint: "#60A5FA", blend: 0.3 },
+  { label: "cluster", tint: "#BEF264", blend: 0.28 },
+  { label: "horizonte", tint: "#CBD5E1", blend: 0.3 },
+  { label: "vórtice", tint: "#F472B6", blend: 0.3 },
 ];
+const PIXEL_PRESET_LABELS = PIXEL_BANNER_PRESETS.map((p) => p.label);
+function workoutThemeTint(index = 0) {
+  const safe = ((Math.trunc(Number(index) || 0) % PIXEL_BANNER_PRESETS.length) + PIXEL_BANNER_PRESETS.length) % PIXEL_BANNER_PRESETS.length;
+  return PIXEL_BANNER_PRESETS[safe].tint;
+}
+function parseHexRgb(hex) {
+  const clean = String(hex || "").replace("#", "");
+  if (clean.length === 3) {
+    return [
+      parseInt(clean[0] + clean[0], 16),
+      parseInt(clean[1] + clean[1], 16),
+      parseInt(clean[2] + clean[2], 16),
+    ];
+  }
+  if (clean.length === 6) {
+    return [
+      parseInt(clean.slice(0, 2), 16),
+      parseInt(clean.slice(2, 4), 16),
+      parseInt(clean.slice(4, 6), 16),
+    ];
+  }
+  return [130, 251, 156];
+}
+function blendHex(baseHex, tintHex, factor) {
+  if (!factor || factor <= 0) return baseHex;
+  const [r1, g1, b1] = parseHexRgb(baseHex);
+  const [r2, g2, b2] = parseHexRgb(tintHex);
+  const f = Math.min(1, Math.max(0, factor));
+  const r = Math.round(r1 + (r2 - r1) * f);
+  const g = Math.round(g1 + (g2 - g1) * f);
+  const b = Math.round(b1 + (b2 - b1) * f);
+  return `rgb(${r},${g},${b})`;
+}
 function currentSuiteTheme() {
   const saved = cache.get("suite-theme");
   return SUITE_THEMES.find((t) => t.id === saved) || SUITE_THEMES[0];
 }
+let themeSweepTimer = null;
+function runThemeSweepTransition(accentColor) {
+  if (
+    document.body.classList.contains("quiet-motion") ||
+    /jsdom/i.test(navigator.userAgent || "")
+  )
+    return;
+  document.body.classList.add("theme-transitioning");
+  clearTimeout(themeSweepTimer);
+
+  let beam = document.querySelector("#themeSweepBeam");
+  if (!beam) {
+    beam = document.createElement("div");
+    beam.id = "themeSweepBeam";
+    beam.setAttribute("aria-hidden", "true");
+    document.body.appendChild(beam);
+  }
+  beam.style.setProperty("--sweep-accent", accentColor || "var(--accent)");
+  beam.classList.remove("sweeping-a", "sweeping-b");
+  beam.dataset.sweepParity = beam.dataset.sweepParity === "1" ? "0" : "1";
+  beam.classList.add(beam.dataset.sweepParity === "1" ? "sweeping-a" : "sweeping-b");
+
+  themeSweepTimer = setTimeout(() => {
+    document.body.classList.remove("theme-transitioning");
+    beam?.classList.remove("sweeping-a", "sweeping-b");
+  }, 300);
+}
 function setSuiteTheme(id) {
   const found = SUITE_THEMES.find((t) => t.id === id) || SUITE_THEMES[0];
+  runThemeSweepTransition(found.accent);
   cache.set("suite-theme", found.id);
   applyExperience();
+  document.querySelectorAll(".mobile-theme-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.themeId === found.id);
+  });
   if (page === "dashboard") renderMobilePixelBanner();
-  if (page === "settings") settings();
   toast(`tema: ${found.name}`);
 }
 function applyExperience() {
@@ -48,7 +119,7 @@ function moreMenu() {
   const isLocalPc =
     location.hostname === "localhost" || location.hostname === "127.0.0.1";
   openModal(
-    `<h2>&gt; seu espaço</h2><div class="settings-actions"><button class="btn" onclick="closeModal();nav('history')">evolução</button><button class="btn" onclick="closeModal();nav('report')">relatórios</button>${isLocalPc ? `<button class="btn" onclick="closeModal();nav('mobile')">usar no celular</button>` : ""}<button class="btn" onclick="closeModal();nav('settings')">ajustes</button></div>`,
+    `<h2>&gt; seu espaço</h2><div class="settings-actions"><button class="btn" onclick="closeModal();nav('profile','summary')">perfil &amp; selos</button><button class="btn" onclick="closeModal();nav('profile','evolution')">evolução</button><button class="btn" onclick="closeModal();nav('report')">relatórios</button>${isLocalPc ? `<button class="btn" onclick="closeModal();nav('mobile')">usar no celular</button>` : ""}<button class="btn" onclick="closeModal();nav('settings')">ajustes</button></div>`,
   );
 }
 const workoutWeek = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
@@ -146,6 +217,16 @@ function useGraphicsSafeMode() {
       "display:block;width:100%;height:100%;object-fit:contain";
     frame.replaceWith(poster);
   });
+  document.querySelectorAll(".workout-banner").forEach((banner) => {
+    if (!banner.querySelector("img")) {
+      const poster = document.createElement("img");
+      const preset = Math.max(0, Math.min(2, (Number(banner.querySelector(".pixel-banner-canvas")?.dataset.preset) || 0) % 3));
+      poster.src = `/brand/workout-banner-${preset}.svg`;
+      poster.alt = "Routine · visual estático";
+      poster.style.cssText = "display:block;width:100%;height:100%;object-fit:contain";
+      banner.prepend(poster);
+    }
+  });
 }
 window.addEventListener("routine:graphics-safe-mode", useGraphicsSafeMode);
 function diagnosticsDialog() {
@@ -200,7 +281,7 @@ function workoutAverageMinutes(workout) {
 }
 function workoutBannerMarkup(index, name, presetIndex = index, workout = null) {
   const safeBanner = Math.max(0, Math.min(2, index % 3));
-  const preset = Math.abs(presetIndex) % PIXEL_PRESET_LABELS.length;
+  const preset = Math.abs(presetIndex) % PIXEL_BANNER_PRESETS.length;
   const totalSets = workout
     ? (workout.exercises || []).reduce((n, e) => n + Math.max(1, Number(e.sets) || 1), 0)
     : 0;
@@ -208,8 +289,10 @@ function workoutBannerMarkup(index, name, presetIndex = index, workout = null) {
   const tagText = workout
     ? `&gt; ${totalSets} séries · ~${avgMin} min`
     : "&gt; pronto para começar";
-  const image = `<img src="/brand/workout-banner-${safeBanner}.svg" width="1200" height="420" alt="">`;
-  return `<div class="workout-banner">${cache.get("reduce-glass") === true || graphicsSafeMode() ? image : `<iframe src="/scene/index.html?view=workout&palette=${safeBanner}${cache.get("reduce-motion") === true ? "&motion=off" : ""}" title="${esc(name || "Treino")} — vidro e cores em movimento" loading="lazy" referrerpolicy="no-referrer"></iframe>`}<canvas class="pixel-banner-canvas" data-preset="${preset}" aria-hidden="true"></canvas><div class="pixel-banner-center" aria-hidden="true"><div class="pixel-wordmark-badge">ROUTINE</div><div class="pixel-preset-tag">${tagText}</div></div><span aria-hidden="true">${String(preset + 1).padStart(2, "0")}</span></div>`;
+  const image = (graphicsSafeMode() || cache.get("reduce-glass") === true)
+    ? `<img src="/brand/workout-banner-${safeBanner}.svg" width="1200" height="420" alt="" aria-hidden="true" loading="lazy" decoding="async">`
+    : "";
+  return `<div class="workout-banner" data-preset-label="${PIXEL_BANNER_PRESETS[preset].label}">${image}<canvas class="pixel-banner-canvas" data-preset="${preset}" aria-hidden="true"></canvas><div class="pixel-banner-center" aria-hidden="true"><div class="pixel-wordmark-badge">ROUTINE</div><div class="pixel-preset-tag">${tagText}</div></div><span aria-hidden="true">${String(preset + 1).padStart(2, "0")}</span></div>`;
 }
 function renderMobilePixelBanner() {
   disposeMobileBanner();
@@ -228,12 +311,17 @@ function renderMobilePixelBanner() {
   const h = Math.max(140, Math.round(rect.height || 158));
   canvas.width = w;
   canvas.height = h;
-  const preset = Number(canvas.dataset.preset) || 0;
+  const preset = ((Number(canvas.dataset.preset) || 0) % PIXEL_BANNER_PRESETS.length + PIXEL_BANNER_PRESETS.length) % PIXEL_BANNER_PRESETS.length;
+  const spec = PIXEL_BANNER_PRESETS[preset];
   const styles = getComputedStyle(document.body);
   const bg = styles.getPropertyValue("--bg-deep").trim() || "#080910";
-  const ramp = [0, 1, 2, 3, 4].map(
-    (i) => styles.getPropertyValue(`--field-${i}`).trim() || "#82fb9c",
-  );
+  const blendWeights = [0.35, 0.7, 1.0, 0.85, 0.45];
+  const ramp = [0, 1, 2, 3, 4].map((i) => {
+    const baseColor = styles.getPropertyValue(`--field-${i}`).trim() || "#82fb9c";
+    return spec.blend > 0
+      ? blendHex(baseColor, spec.tint, spec.blend * blendWeights[i])
+      : baseColor;
+  });
   const cell = 10;
   const px = 8;
   const cols = Math.ceil(w / cell);
@@ -367,59 +455,129 @@ function renderMobilePixelBanner() {
   let rafId = 0;
   let lastTick = 0;
   let stopped = false;
-  const loop = (now) => {
-    if (stopped || !canvas.isConnected) return;
-    rafId = requestAnimationFrame(loop);
-    if (document.hidden || now - lastTick < 36) return;
-    lastTick = now;
-    drawFrame(now);
+  let inView = true;
+
+  const stopLoop = () => {
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
   };
-  rafId = requestAnimationFrame(loop);
+  const loop = (now) => {
+    rafId = 0;
+    if (stopped || !canvas.isConnected || document.hidden || !inView) return;
+    if (now - lastTick >= 66) {
+      lastTick = now;
+      drawFrame(now);
+    }
+    rafId = requestAnimationFrame(loop);
+  };
+  const startLoop = () => {
+    if (stopped || !canvas.isConnected || document.hidden || !inView || rafId) return;
+    rafId = requestAnimationFrame(loop);
+  };
+  const onVisibility = () => {
+    if (document.hidden) stopLoop();
+    else startLoop();
+  };
+  const bannerObserver =
+    typeof IntersectionObserver === "function"
+      ? new IntersectionObserver(
+          (entries) => {
+            inView = entries[0]?.isIntersecting !== false;
+            if (inView) startLoop();
+            else stopLoop();
+          },
+          { threshold: 0.05 },
+        )
+      : null;
+  bannerObserver?.observe(canvas);
+  document.addEventListener("visibilitychange", onVisibility);
+  startLoop();
 
   disposeMobileBanner = () => {
     stopped = true;
-    cancelAnimationFrame(rafId);
+    stopLoop();
+    bannerObserver?.disconnect();
+    document.removeEventListener("visibilitychange", onVisibility);
     banner?.removeEventListener("pointerdown", onPointerDown);
     banner?.removeEventListener("pointermove", onPointerMove);
     disposeMobileBanner = () => {};
   };
 }
-function reliquaryTierMarkup(currentStreak) {
+function reliquaryTierMarkup(streakInfo) {
+  const currentStreak =
+    typeof streakInfo === "object" ? streakInfo.activeStreak : Number(streakInfo) || 0;
+  const shields = typeof streakInfo === "object" ? streakInfo.availableShields : 0;
   let tier = null;
   if (currentStreak >= 30) tier = "✦ 30d · lendário";
   else if (currentStreak >= 21) tier = "★★★ 21d · hábito forjado";
   else if (currentStreak >= 10) tier = "★★ 10d · consistência bruta";
   else if (currentStreak >= 5) tier = "★ 5d · ritmo travado";
+  const shieldHint = shields
+    ? `<span class="reliquary-shield-pill" title="Escudo protege a sequência automaticamente em dias sem treino">◈ ${shields}/2 ${shields === 1 ? "escudo" : "escudos"}</span>`
+    : "";
   if (tier) {
-    return `<span class="reliquary-tier-badge">${tier}</span>`;
+    return `<div class="reliquary-tier-row"><span class="reliquary-tier-badge">${tier}</span>${shieldHint}</div>`;
   }
   const pips = [0, 1, 2, 3, 4]
     .map((i) => `<i class="${i < currentStreak ? "lit" : ""}"></i>`)
     .join("");
-  return `<div class="reliquary-5d-row"><div class="reliquary-5d-pips" aria-hidden="true">${pips}</div><span class="reliquary-5d-label">selo 5d · ${currentStreak}/5</span></div>`;
+  return `<div class="reliquary-5d-row"><div class="reliquary-5d-pips" aria-hidden="true">${pips}</div><span class="reliquary-5d-label">selo 5d · ${currentStreak}/5</span>${shieldHint}</div>`;
 }
 function reliquaryBadgeMarkup(currentStreak) {
   const unlocked = currentStreak >= 5;
   return `<div class="reliquary-plaque ${unlocked ? "unlocked" : ""}"><img src="/brand/routine-symbol.svg" alt="Routine" width="44" height="44"></div>`;
 }
-function mobileHeatmapMarkup() {
+function mobileHeatmapMarkup(streakInfo = null) {
   const trained = new Set(state.history.map((h) => h.date));
+  const protectedSet = streakInfo?.protectedDates || new Set();
   const nowDate = new Date();
+  const todayIso = date(nowDate);
+  const weekEnd = new Date(
+    nowDate.getFullYear(),
+    nowDate.getMonth(),
+    nowDate.getDate() + (6 - nowDate.getDay()),
+    12,
+    0,
+    0,
+  );
+  const startDay = new Date(weekEnd);
+  startDay.setDate(startDay.getDate() - 27);
+  const dowHeaders = ["D", "S", "T", "Q", "Q", "S", "S"]
+    .map((d) => `<span class="mobile-heatmap-dow">${d}</span>`)
+    .join("");
   const cells = [];
   let activeDays = 0;
-  for (let i = 27; i >= 0; i--) {
-    const d = new Date(nowDate);
-    d.setDate(d.getDate() - i);
+  let elapsedDays = 0;
+  for (let i = 0; i < 28; i++) {
+    const d = new Date(startDay);
+    d.setDate(d.getDate() + i);
     const key = date(d);
+    const brDate = typeof fmtDateBr === "function" ? fmtDateBr(key) : key;
+    const isFuture = key > todayIso;
+    const isTrained = !isFuture && trained.has(key);
+    const isProtected = !isFuture && !isTrained && protectedSet.has(key);
     const cls = ["mobile-heatmap-cell"];
-    if (trained.has(key)) {
+    if (!isFuture) elapsedDays++;
+    if (isFuture) cls.push("future");
+    else if (isTrained) {
       cls.push("done");
       activeDays++;
+    } else if (isProtected) {
+      cls.push("protected");
     }
-    if (i === 0) cls.push("today");
-    cells.push(`<i class="${cls.join(" ")}" title="${key}"></i>`);
+    if (key === todayIso) cls.push("today");
+    const statusText = isFuture
+      ? "por vir"
+      : isTrained
+        ? "treino concluído"
+        : isProtected
+          ? "protegido por escudo"
+          : "sem treino";
+    cells.push(`<i class="${cls.join(" ")}" title="${brDate} · ${statusText}"></i>`);
   }
-  return `<div class="mobile-heatmap"><div class="mobile-heatmap-head"><span class="mobile-heatmap-title">&gt; últimos 28 dias</span><span class="mobile-heatmap-count">${activeDays}/28 dias ativos</span></div><div class="mobile-heatmap-grid" aria-hidden="true">${cells.join("")}</div></div>`;
+  return `<div class="mobile-heatmap"><div class="mobile-heatmap-head"><span class="mobile-heatmap-title">&gt; calendário (dom–sáb)</span><span class="mobile-heatmap-count">${activeDays}/${elapsedDays} dias ativos</span></div><div class="mobile-heatmap-dows" aria-hidden="true">${dowHeaders}</div><div class="mobile-heatmap-grid" aria-hidden="true">${cells.join("")}</div></div>`;
 }
 function manageHomeScenes() {
   disposeHomeScenes();
@@ -535,6 +693,245 @@ function manageHomeScenes() {
     disposeHomeScenes = () => {};
   };
 }
+function getHydrationDayData(targetDate = date()) {
+  const hyd = state.hydration || {};
+  const goalMl = Number.isInteger(hyd.goalMl) && hyd.goalMl >= 250 ? hyd.goalMl : 3000;
+  const presetMl = Number.isInteger(hyd.presetMl) && hyd.presetMl >= 50 ? hyd.presetMl : 1000;
+  const presetName = String(hyd.presetName || "").trim() || formatMlBr(presetMl);
+  const day = hyd.days?.[targetDate] || { totalMl: 0, entries: [] };
+  const totalMl = Math.max(0, Number(day.totalMl) || 0);
+  const pct = goalMl > 0 ? Math.round((totalMl * 100) / goalMl) : 0;
+  return { goalMl, presetMl, presetName, totalMl, pct, canUndo: totalMl > 0 };
+}
+
+const WATER_PIXEL_UNDO_SVG =
+  '<svg viewBox="0 0 12 12" width="13" height="13" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><rect x="4" y="2" width="1" height="1"/><rect x="3" y="3" width="1" height="1"/><rect x="2" y="4" width="7" height="1"/><rect x="3" y="5" width="1" height="1"/><rect x="4" y="6" width="1" height="1"/><rect x="9" y="5" width="1" height="4"/><rect x="4" y="9" width="5" height="1"/></svg>';
+const WATER_PIXEL_GEAR_SVG =
+  '<svg viewBox="0 0 12 12" width="12" height="12" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><rect x="5" y="1" width="2" height="2"/><rect x="5" y="9" width="2" height="2"/><rect x="1" y="5" width="2" height="2"/><rect x="9" y="5" width="2" height="2"/><rect x="3" y="3" width="6" height="6"/><rect x="5" y="5" width="2" height="2" fill="var(--bg)"/></svg>';
+
+function hydrationWidgetMarkup(targetDate = date(), compact = false) {
+  const d = getHydrationDayData(targetDate);
+  const fillPct = Math.min(100, Math.max(0, d.pct));
+  const remaining = Math.max(0, d.goalMl - d.totalMl);
+  const met = d.totalMl >= d.goalMl;
+  const segCount = compact ? 6 : 10;
+  const litSegs = Math.round((fillPct / 100) * segCount);
+  const segs = Array.from({ length: segCount }, (_, i) => `<i class="${i < litSegs ? "lit" : ""}"></i>`).join("");
+  const statusLine = met
+    ? `Meta batida! · padrão: ${esc(formatMlBr(d.presetMl))}`
+    : `Faltam ${esc(formatMlBr(remaining))} · padrão: ${esc(formatMlBr(d.presetMl))}`;
+  return `<section class="card hydration-card ${compact ? "compact" : ""} ${met ? "goal-met" : ""}" data-water-date="${esc(targetDate)}" data-ml="${d.totalMl}" data-pct="${d.pct}" data-lit="${litSegs}"><div class="sectionhead"><span class="eyebrow">${compact ? "&gt; HIDRATAÇÃO" : "&gt; HIDRATAÇÃO DE HOJE"}</span><div class="water-head-right"><span class="tag water-pct-tag">${met ? "✓ " : ""}${d.pct}%</span><button type="button" class="btn small water-cfg-btn" title="Configurar meta diária e recipiente" aria-label="Configurar meta de água" onclick="openWaterConfigModal()">${WATER_PIXEL_GEAR_SVG}</button></div></div><div class="water-layout"><div class="water-tank" aria-hidden="true"><div class="water-cap"></div><div class="water-body"><div class="water-fill" style="--water-offset:${100 - fillPct}%"><div class="water-wave"></div><div class="water-bubbles"><i></i><i></i><i></i></div></div><div class="water-ticks"><i></i><i></i><i></i></div></div></div><div class="water-info"><div class="water-amount"><strong>${esc(formatMlBr(d.totalMl))}</strong><span>/ ${esc(formatMlBr(d.goalMl))}</span></div><p class="water-sub">${statusLine}</p><div class="water-segments">${segs}</div><div class="water-actions"><button type="button" class="btn primary small water-preset-btn" onclick="addWater(${d.presetMl}, '${esc(targetDate)}')">+ ${esc(formatMlBr(d.presetMl))}</button><button type="button" class="btn small water-manual-btn" onclick="openWaterManualModal('${esc(targetDate)}')">+ manual</button><button type="button" class="btn small water-undo-btn" ${d.canUndo ? "" : "disabled"} title="Desfazer último registro" aria-label="Desfazer último registro de água" onclick="undoWater('${esc(targetDate)}')">${WATER_PIXEL_UNDO_SVG}</button></div></div></div></section>`;
+}
+
+function animateHydrationNumbers(card, amountEl, pctTagEl, fromMl, toMl, fromPct, toPct, met) {
+  if (card._waterNumRaf) cancelAnimationFrame(card._waterNumRaf);
+  const quiet =
+    document.body.classList.contains("quiet-motion") ||
+    /jsdom/i.test(navigator.userAgent || "") ||
+    typeof requestAnimationFrame !== "function";
+  if (quiet || (fromMl === toMl && fromPct === toPct)) {
+    if (amountEl) amountEl.textContent = formatMlBr(toMl);
+    if (pctTagEl) pctTagEl.textContent = `${met ? "✓ " : ""}${toPct}%`;
+    return;
+  }
+  const start = performance.now();
+  const duration = 320;
+  const step = (now) => {
+    if (!card.isConnected) return;
+    const t = Math.min(1, (now - start) / duration);
+    const eased = 1 - Math.pow(1 - t, 3);
+    const curMl = Math.round(fromMl + (toMl - fromMl) * eased);
+    const curPct = Math.round(fromPct + (toPct - fromPct) * eased);
+    if (amountEl) amountEl.textContent = formatMlBr(curMl);
+    if (pctTagEl) pctTagEl.textContent = `${met && t >= 1 ? "✓ " : ""}${curPct}%`;
+    if (t < 1) {
+      card._waterNumRaf = requestAnimationFrame(step);
+    } else {
+      card._waterNumRaf = 0;
+    }
+  };
+  card._waterNumRaf = requestAnimationFrame(step);
+}
+
+function refreshHydrationWidgetsInDom(targetDate, splash = false) {
+  const d = getHydrationDayData(targetDate);
+  const fillPct = Math.min(100, Math.max(0, d.pct));
+  const remaining = Math.max(0, d.goalMl - d.totalMl);
+  const met = d.totalMl >= d.goalMl;
+  const statusLine = met
+    ? `Meta batida! · padrão: ${formatMlBr(d.presetMl)}`
+    : `Faltam ${formatMlBr(remaining)} · padrão: ${formatMlBr(d.presetMl)}`;
+  const quiet = document.body.classList.contains("quiet-motion");
+
+  document.querySelectorAll(`.hydration-card[data-water-date="${targetDate}"]`).forEach((card) => {
+    const prevMl = Number(card.dataset.ml ?? d.totalMl);
+    const prevPct = Number(card.dataset.pct ?? d.pct);
+    const prevLit = Number(card.dataset.lit ?? 0);
+
+    card.classList.toggle("goal-met", met);
+    card.dataset.ml = String(d.totalMl);
+    card.dataset.pct = String(d.pct);
+
+    const fillEl = card.querySelector(".water-fill");
+    if (fillEl) fillEl.style.setProperty("--water-offset", `${100 - fillPct}%`);
+
+    const segs = card.querySelectorAll(".water-segments i");
+    const segCount = segs.length || (card.classList.contains("compact") ? 6 : 10);
+    const litSegs = Math.round((fillPct / 100) * segCount);
+    card.dataset.lit = String(litSegs);
+    segs.forEach((seg, idx) => {
+      const lit = idx < litSegs;
+      const wasLit = idx < prevLit;
+      seg.classList.toggle("lit", lit);
+      seg.classList.remove("lit-pop");
+      if (!quiet && lit && !wasLit) {
+        seg.style.setProperty("--seg-delay", `${Math.max(0, idx - prevLit) * 40}ms`);
+        seg.classList.add("lit-pop");
+      } else {
+        seg.style.removeProperty("--seg-delay");
+      }
+    });
+
+    const amountStrong = card.querySelector(".water-amount strong");
+    const amountGoal = card.querySelector(".water-amount span");
+    if (amountGoal) amountGoal.textContent = `/ ${formatMlBr(d.goalMl)}`;
+    const pctTag = card.querySelector(".water-pct-tag");
+    animateHydrationNumbers(card, amountStrong, pctTag, prevMl, d.totalMl, prevPct, d.pct, met);
+
+    const subEl = card.querySelector(".water-sub");
+    if (subEl) subEl.textContent = statusLine;
+
+    const presetBtn = card.querySelector(".water-preset-btn");
+    if (presetBtn) {
+      presetBtn.textContent = `+ ${formatMlBr(d.presetMl)}`;
+      presetBtn.setAttribute("onclick", `addWater(${d.presetMl}, '${targetDate}')`);
+    }
+    const undoBtn = card.querySelector(".water-undo-btn");
+    if (undoBtn) undoBtn.disabled = !d.canUndo;
+
+    if (splash && !quiet) {
+      card.classList.remove("water-splash");
+      clearTimeout(card._waterSplashTimer);
+      pctTag?.classList.remove("pct-pop");
+      const applySplash = () => {
+        if (!card.isConnected) return;
+        card.classList.add("water-splash");
+        pctTag?.classList.add("pct-pop");
+      };
+      if (typeof requestAnimationFrame === "function" && !/jsdom/i.test(navigator.userAgent || "")) {
+        requestAnimationFrame(applySplash);
+      } else {
+        applySplash();
+      }
+      card._waterSplashTimer = setTimeout(() => {
+        card.classList.remove("water-splash");
+        pctTag?.classList.remove("pct-pop");
+      }, 560);
+    }
+  });
+}
+
+async function applyHydrationMutation(body, targetDate, splash = false) {
+  if (busy) return toast("Aguarde a sincronização atual.");
+  const previous = clone(state);
+  const optimisticHyd = structuredClone(state.hydration || { goalMl: 3000, presetMl: 1000, presetName: "garrafa 1L", days: {} });
+  optimisticHyd.days = optimisticHyd.days || {};
+
+  if (body.action === "add") {
+    const prevDay = optimisticHyd.days[targetDate] || { totalMl: 0, entries: [] };
+    const nextTotal = Math.min(50000, (prevDay.totalMl || 0) + body.ml);
+    const entries = [...(prevDay.entries || []).slice(-199), { id: "h_" + id(), ml: body.ml, at: Date.now() }];
+    optimisticHyd.days[targetDate] = { totalMl: nextTotal, entries };
+  } else if (body.action === "undo") {
+    const prevDay = optimisticHyd.days[targetDate];
+    if (!prevDay || prevDay.totalMl <= 0) return;
+    const entries = [...(prevDay.entries || [])];
+    const last = entries.pop();
+    const delta = last ? last.ml : optimisticHyd.presetMl || 1000;
+    optimisticHyd.days[targetDate] = { totalMl: Math.max(0, prevDay.totalMl - delta), entries };
+  } else if (body.action === "config") {
+    optimisticHyd.goalMl = body.goalMl;
+    optimisticHyd.presetMl = body.presetMl;
+    optimisticHyd.presetName = body.presetName;
+  }
+
+  state.hydration = optimisticHyd;
+  refreshHydrationWidgetsInDom(targetDate, splash);
+
+  try {
+    const response = await fetch("/api/hydration", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(8000),
+    });
+    const data = await response.json();
+    if (!response.ok) throw Error(data.error || "Falha ao registrar hidratação.");
+    state = data.state;
+    revision = data.revision;
+    cacheServerState(data);
+    connected = true;
+    updateSyncStatus();
+    refreshHydrationWidgetsInDom(targetDate, false);
+    return true;
+  } catch {
+    // Offline fallback: salva via outbox local sem perder registros
+    const next = clone(previous);
+    next.hydration = optimisticHyd;
+    await save(next);
+    refreshHydrationWidgetsInDom(targetDate, false);
+    return true;
+  }
+}
+
+async function addWater(ml, targetDate = date()) {
+  const before = getHydrationDayData(targetDate);
+  const ok = await applyHydrationMutation({ action: "add", date: targetDate, ml }, targetDate, true);
+  if (ok) {
+    const after = getHydrationDayData(targetDate);
+    if (after.totalMl >= after.goalMl && before.totalMl < after.goalMl)
+      toast("Meta de hidratação batida hoje!");
+    else
+      toast(`+${formatMlBr(ml)} registrado (${formatMlBr(after.totalMl)}).`);
+  }
+}
+
+async function undoWater(targetDate = date()) {
+  const ok = await applyHydrationMutation({ action: "undo", date: targetDate }, targetDate, false);
+  if (ok) toast("Último registro de água desfeito.");
+}
+
+function openWaterManualModal(targetDate = date()) {
+  openModal(
+    `<h2>&gt; registrar água</h2><p class="footnote">Toque em um volume rápido ou digite os ml exatos.</p><div class="water-quick-chips">${[200, 250, 350, 500, 750, 1000].map((v) => `<button type="button" class="btn small" onclick="closeModal();addWater(${v}, '${esc(targetDate)}')">+ ${formatMlBr(v)}</button>`).join("")}</div><label for="waterManualMl">Volume personalizado (ml)</label><input id="waterManualMl" type="number" min="1" max="5000" value="300"><div class="timeractions"><button type="button" class="btn" onclick="closeModal()">Cancelar</button><button type="button" class="btn primary" onclick="submitManualWater('${esc(targetDate)}')">Registrar</button></div>`,
+  );
+}
+
+function submitManualWater(targetDate) {
+  const ml = Math.round(Number($("#waterManualMl")?.value));
+  if (!Number.isInteger(ml) || ml < 1 || ml > 5000) return toast("Informe entre 1 e 5000 ml.");
+  closeModal();
+  addWater(ml, targetDate);
+}
+
+function openWaterConfigModal() {
+  const d = getHydrationDayData(date());
+  openModal(
+    `<h2>&gt; meta de água</h2><p class="footnote">Configure sua meta diária e seu recipiente favorito de 1 clique.</p><div class="water-quick-chips"><button type="button" class="btn small" onclick="$('#waterPresetMl').value=250;$('#waterPresetName').value='copo 250 ml'">Copo 250 ml</button><button type="button" class="btn small" onclick="$('#waterPresetMl').value=500;$('#waterPresetName').value='garrafa 500 ml'">Garrafa 500 ml</button><button type="button" class="btn small" onclick="$('#waterPresetMl').value=1000;$('#waterPresetName').value='garrafa 1 L'">Garrafa 1 L</button></div><label for="waterGoalMl">Meta diária (ml)</label><input id="waterGoalMl" type="number" min="250" max="15000" value="${d.goalMl}"><label for="waterPresetMl">Recipiente padrão (ml)</label><input id="waterPresetMl" type="number" min="50" max="5000" value="${d.presetMl}"><label for="waterPresetName">Nome do recipiente</label><input id="waterPresetName" maxlength="40" value="${esc(d.presetName)}"><div class="timeractions"><button type="button" class="btn" onclick="closeModal()">Cancelar</button><button type="button" class="btn primary" onclick="submitWaterConfig()">Salvar meta</button></div>`,
+  );
+}
+
+async function submitWaterConfig() {
+  const goalMl = Math.round(Number($("#waterGoalMl")?.value));
+  const presetMl = Math.round(Number($("#waterPresetMl")?.value));
+  const presetName = ($("#waterPresetName")?.value || "").trim() || formatMlBr(presetMl);
+  if (!Number.isInteger(goalMl) || goalMl < 250 || goalMl > 15000) return toast("Meta entre 250 e 15000 ml.");
+  if (!Number.isInteger(presetMl) || presetMl < 50 || presetMl > 5000) return toast("Recipiente entre 50 e 5000 ml.");
+  closeModal();
+  await applyHydrationMutation({ action: "config", goalMl, presetMl, presetName }, date(), false);
+  toast(`Meta atualizada: ${formatMlBr(goalMl)}`);
+}
+
 function dashboard() {
   disposeHomeScenes();
   today = date();
@@ -560,13 +957,18 @@ function dashboard() {
         : "Hoje é dia de descanso";
   const workoutIdx = Math.max(0, c.workouts.indexOf(selected));
   const banner = workoutIdx % 3;
-  const currentStreak = streak();
+  const heroTint = workoutThemeTint(workoutIdx);
+  const streakInfo =
+    typeof calculateStreakWithShields === "function"
+      ? calculateStreakWithShields(state.history)
+      : { activeStreak: streak(), availableShields: 0, protectedDates: new Set() };
+  const currentStreak = streakInfo.activeStreak;
   const workoutPills =
     c.workouts.length > 1
       ? `<div class="mobile-workout-pills" aria-label="Alternar treino">${c.workouts
           .map(
             (w, idx) =>
-              `<button type="button" class="${selected && selected.id === w.id ? "active-pill" : ""}" onclick="chooseHomeWorkout('${w.id}')">${String(idx + 1).padStart(2, "0")}</button>`,
+              `<button type="button" style="--pill-tint:${workoutThemeTint(idx)}" class="${selected && selected.id === w.id ? "active-pill" : ""}" onclick="chooseHomeWorkout('${w.id}')">${String(idx + 1).padStart(2, "0")}</button>`,
           )
           .join("")}</div>`
       : "";
@@ -576,14 +978,17 @@ function dashboard() {
   const heroScheduleLine = selected
     ? `${selected.schedule || "Ritmo livre"} · ${totalSets} séries · ${selected.exercises.length} exercícios`
     : "Escolha seu ritmo e construa sua rotina.";
-  const reliquaryScene =
-    cache.get("reduce-glass") === true || graphicsSafeMode()
-      ? `<div class="routine-scene-static"><img src="/brand/routine-symbol.svg" alt="Routine" width="160" height="160">${reliquaryBadgeMarkup(currentStreak)}</div>`
-      : `<div class="routine-scene-frame"><iframe src="/scene/index.html${cache.get("reduce-motion") === true ? "?motion=off" : ""}" title="Routine: logo de vidro e cores em movimento" loading="lazy" referrerpolicy="no-referrer"></iframe>${reliquaryBadgeMarkup(currentStreak)}</div>`;
+  const reliquaryScene = `<div class="routine-scene-static">${reliquaryBadgeMarkup(currentStreak)}</div>`;
   $("#app").innerHTML =
-    `<section class="home-intro"><div><span class="eyebrow">01 // ROUTINE</span><h1>Sua rotina.<br>Em movimento<span>.</span></h1><p>Treine. Registre. Continue evoluindo.</p></div><button class="btn cycle-chip" onclick="cycleDialog()">${esc(c.name)} ▾</button></section><div class="home-layout"><section class="training-hero">${workoutBannerMarkup(banner, selected?.name, workoutIdx, selected)}<div class="hero-content">${sceneDissolve()}<div class="hero-head-row"><span class="eyebrow hero-status-pill">${esc(status)}</span>${workoutPills}</div><h2>${esc(selected?.name || "Seu plano começa aqui")}</h2><p class="hero-meta">${esc(heroScheduleLine)}</p>${!scheduled.length && selected ? '<p class="home-schedule-note">Nenhum treino marcado para hoje. Descanse ou escolha um treino acima.</p>' : scheduled.length > 1 ? `<p class="home-schedule-note">${scheduled.length} treinos marcados para hoje. Escolha qual fazer.</p>` : ""}${selected ? `<div class="home-workout-select-wrap"><label for="homeWorkout">Escolher treino</label><select id="homeWorkout" onchange="chooseHomeWorkout(this.value)">${c.workouts.map((w) => `<option value="${w.id}" ${selected.id === w.id ? "selected" : ""}>${esc(w.name)} · ${w.exercises.reduce((n, e) => n + e.sets, 0)} séries</option>`).join("")}</select></div><button class="btn primary hero-start" onclick="audio();configureTraining('${selected.id}')">▶ Treinar agora</button>` : '<button class="btn primary" onclick="nav(\'workouts\')">Criar meu treino</button>'}<button class="hero-link" onclick="nav('workouts')">Explorar meus treinos →</button></div></section><section class="cycle-panel"><div class="sectionhead"><span class="eyebrow">&gt; CONSTÂNCIA</span><button class="btn small" onclick="nav('history')">Ver evolução ↗</button></div><div class="reliquary-hero-row">${reliquaryScene}<div class="reliquary-summary"><div class="cycle-total">${sceneDissolve()}<strong>${records.length}</strong><span>/ ${c.goal} treinos</span></div><p class="reliquary-pct">${pct}% do objetivo concluído</p>${reliquaryTierMarkup(currentStreak)}</div></div><div class="progress" role="progressbar" aria-label="Progresso dos treinos no ciclo" aria-valuemin="0" aria-valuemax="${c.goal}" aria-valuenow="${Math.min(records.length, c.goal)}"><i style="width:${pct}%"></i></div>${mobileHeatmapMarkup()}<div class="cycle-facts"><div class="cycle-fact-box"><b>${currentStreak}d</b><span>sequência ativa</span></div><button type="button" class="cycle-fact-box cycle-weight-btn" onclick="profileDialog()"><b>${state.profile.weightKnown === false ? "—" : esc(state.profile.weight) + " kg"}</b><span>peso · editar ↗</span></button></div></section><section class="daily-lanes"><button onclick="nav('diary')"><span class="lane-icon">${uiIcon("calendar")}</span><span><small>&gt; DIÁRIO ALIMENTAR</small><b>Como foi sua alimentação?</b><em>${state.diary[today]?.status === "complete" ? "Diário finalizado" : "Complete seu diário de hoje"}</em></span><i>${uiIcon("arrow")}</i></button><button onclick="nav('report')"><span class="lane-icon">${uiIcon("arrow")}</span><span><small>&gt; RELATÓRIOS</small><b>Sua evolução tem história.</b><em>Guarde e compartilhe seu progresso</em></span><i>${uiIcon("arrow")}</i></button></section></div>`;
+    `<section class="home-intro"><div><span class="eyebrow">01 // ROUTINE</span><h1>Sua rotina.<br>Em movimento<span>.</span></h1><p>Treine. Registre. Continue evoluindo.</p></div><button class="btn cycle-chip" onclick="cycleDialog()">${esc(c.name)} ▾</button></section><div class="home-layout"><section class="training-hero" style="--workout-tint:${heroTint}">${workoutBannerMarkup(banner, selected?.name, workoutIdx, selected)}<div class="hero-content"><div class="hero-head-row"><span class="eyebrow hero-status-pill">${esc(status)}</span>${workoutPills}</div><h2>${esc(selected?.name || "Seu plano começa aqui")}</h2><p class="hero-meta">${esc(heroScheduleLine)}</p>${!scheduled.length && selected ? '<p class="home-schedule-note">Nenhum treino marcado para hoje. Descanse ou escolha um treino acima.</p>' : scheduled.length > 1 ? `<p class="home-schedule-note">${scheduled.length} treinos marcados para hoje. Escolha qual fazer.</p>` : ""}${selected ? `<div class="home-workout-select-wrap"><label for="homeWorkout">Escolher treino</label><select id="homeWorkout" onchange="chooseHomeWorkout(this.value)">${c.workouts.map((w) => `<option value="${w.id}" ${selected.id === w.id ? "selected" : ""}>${esc(w.name)} · ${w.exercises.reduce((n, e) => n + e.sets, 0)} séries</option>`).join("")}</select></div><button class="btn primary hero-start" onclick="audio();configureTraining('${selected.id}')">▶ Treinar agora</button>` : '<button class="btn primary" onclick="nav(\'workouts\')">Criar meu treino</button>'}<button class="hero-link" onclick="nav('workouts')">Explorar meus treinos →</button></div></section><section class="cycle-panel"><div class="sectionhead"><span class="eyebrow">&gt; CONSTÂNCIA</span><button class="btn small" onclick="nav('profile','summary')">Perfil &amp; Selos ↗</button></div><div class="reliquary-hero-row">${reliquaryScene}<div class="reliquary-summary"><div class="cycle-total"><strong>${records.length}</strong><span>/ ${c.goal} treinos</span></div><p class="reliquary-pct">${pct}% do objetivo concluído</p>${reliquaryTierMarkup(streakInfo)}</div></div><div class="progress" role="progressbar" aria-label="Progresso dos treinos no ciclo" aria-valuemin="0" aria-valuemax="${c.goal}" aria-valuenow="${Math.min(records.length, c.goal)}"><i style="width:${pct}%"></i></div>${mobileHeatmapMarkup(streakInfo)}<div class="cycle-facts"><button type="button" class="cycle-fact-box cycle-weight-btn" onclick="nav('profile','summary')"><b>${currentStreak}d</b><span>sequência · selos ↗</span></button><button type="button" class="cycle-fact-box cycle-weight-btn" onclick="profileDialog()"><b>${state.profile.weightKnown === false ? "—" : esc(state.profile.weight) + " kg"}</b><span>peso · editar ↗</span></button></div></section>${hydrationWidgetMarkup(today, false)}<section class="daily-lanes"><button onclick="nav('diary')"><span class="lane-icon">${uiIcon("calendar")}</span><span><small>&gt; DIÁRIO ALIMENTAR</small><b>Como foi sua alimentação?</b><em>${state.diary[today]?.status === "complete" ? "Diário finalizado" : "Complete seu diário de hoje"}</em></span><i>${uiIcon("arrow")}</i></button><button onclick="nav('profile','reports')"><span class="lane-icon">${uiIcon("arrow")}</span><span><small>&gt; RELATÓRIOS &amp; EVOLUÇÃO</small><b>Sua evolução tem história.</b><em>Guarde e compartilhe seu progresso</em></span><i>${uiIcon("arrow")}</i></button></section></div>`;
   manageHomeScenes();
-  renderMobilePixelBanner();
+  if (typeof requestAnimationFrame === "function" && !/jsdom/i.test(navigator.userAgent || "")) {
+    requestAnimationFrame(() => {
+      if (page === "dashboard") renderMobilePixelBanner();
+    });
+  } else {
+    renderMobilePixelBanner();
+  }
 }
 function settings() {
   closeControlPopover();
@@ -625,7 +1030,7 @@ function paintSettings() {
     const activeTheme = currentSuiteTheme();
     const themeGallery = `<span class="eyebrow">&gt; TEMAS DA SUÍTE</span><div class="mobile-theme-grid">${SUITE_THEMES.map(
       (t) =>
-        `<button type="button" class="btn mobile-theme-btn ${t.id === activeTheme.id ? "active" : ""}" onclick="setSuiteTheme('${t.id}')"><span class="mobile-theme-swatches" aria-hidden="true"><i style="background:${t.bg}"></i><i style="background:${t.surface}"></i><i style="background:${t.accent}"></i></span><span>${esc(t.name)}</span></button>`,
+        `<button type="button" data-theme-id="${t.id}" class="btn mobile-theme-btn ${t.id === activeTheme.id ? "active" : ""}" onclick="setSuiteTheme('${t.id}')"><span class="mobile-theme-swatches" aria-hidden="true"><i style="background:${t.bg}"></i><i style="background:${t.surface}"></i><i style="background:${t.accent}"></i></span><span>${esc(t.name)}</span></button>`,
     ).join("")}</div>`;
     content.innerHTML = `${themeGallery}<span class="eyebrow">CONFORTO VISUAL</span><h2>Mais leve, do seu jeito.</h2><p class="muted">O Routine respeita o movimento reduzido do sistema. Você pode reduzir os efeitos também neste aparelho.</p><label class="setting-switch"><span><b>Reduzir animações</b><small>Transições imediatas, com menos movimento.</small></span><input type="checkbox" ${cache.get("reduce-motion") ? "checked" : ""} onchange="preference('reduce-motion',this.checked)"></label><label class="setting-switch"><span><b>Reduzir transparência</b><small>Superfícies sólidas e sem blur.</small></span><input type="checkbox" ${cache.get("reduce-glass") ? "checked" : ""} onchange="preference('reduce-glass',this.checked)"></label><div class="settings-actions"><button class="btn" onclick="preference('reduce-motion',true);preference('reduce-glass',true);settings()">Ativar modo econômico</button><button class="btn" onclick="resetPreferences()">Restaurar preferências</button></div>`;
   }

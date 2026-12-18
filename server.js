@@ -3,7 +3,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { isDeepStrictEqual } = require("node:util");
 const { validateState } = require("./lib/state");
-const { mobileUrl, mobileQr } = require("./lib/mobile");
+const { mobileUrl, mobileQr, mobileNetworks } = require("./lib/mobile");
 const { createBackups, validateBackup, summary } = require("./lib/backups");
 const app = express();
 app.disable("x-powered-by");
@@ -197,10 +197,7 @@ app.get("/api/mobile", localOnly, (req, res) =>
   res.json({
     active: true,
     port: req.socket.localPort,
-    networks: require("./lib/mobile").mobileNetworks(
-      undefined,
-      req.socket.localPort,
-    ),
+    networks: mobileNetworks(undefined, req.socket.localPort),
   }),
 );
 app.get("/api/mobile/qr", localOnly, async (req, res, next) => {
@@ -433,6 +430,112 @@ app.post("/api/state", (req, res) => {
   enqueue(task, res);
 });
 
+const isValidDayKey = (v) =>
+  typeof v === "string" &&
+  /^\d{4}-\d{2}-\d{2}$/.test(v) &&
+  new Date(v + "T12:00:00Z").toISOString().slice(0, 10) === v;
+
+function ensureHydration(next) {
+  const cur = next.hydration || {};
+  return {
+    goalMl: Number.isInteger(cur.goalMl) ? cur.goalMl : 3000,
+    presetMl: Number.isInteger(cur.presetMl) ? cur.presetMl : 1000,
+    presetName:
+      typeof cur.presetName === "string" && cur.presetName.trim()
+        ? cur.presetName.trim().slice(0, 40)
+        : "garrafa 1L",
+    days: cur.days && typeof cur.days === "object" ? { ...cur.days } : {},
+  };
+}
+
+app.post("/api/hydration", (req, res) => {
+  if (closing)
+    return res.status(503).json({
+      error: "Routine está encerrando. Reabra pelo atalho do aplicativo.",
+    });
+  enqueue(async () => {
+    if (!state)
+      return res
+        .status(400)
+        .json({ error: "Inicialize o banco antes de registrar hidratação." });
+    const body = req.body || {};
+    const action = body.action;
+    if (!["add", "undo", "config"].includes(action))
+      return res.status(400).json({ error: "Ação de hidratação inválida." });
+
+    const next = JSON.parse(JSON.stringify(state));
+    const hyd = ensureHydration(next);
+    const today = new Date().toISOString().slice(0, 10);
+    const date = body.date === undefined ? today : body.date;
+    if (action !== "config" && !isValidDayKey(date))
+      return res.status(400).json({ error: "Data inválida." });
+
+    if (action === "config") {
+      const goalMl = Number(body.goalMl);
+      const presetMl = Number(body.presetMl);
+      if (
+        !Number.isInteger(goalMl) ||
+        goalMl < 250 ||
+        goalMl > 15000 ||
+        !Number.isInteger(presetMl) ||
+        presetMl < 50 ||
+        presetMl > 5000
+      )
+        return res
+          .status(400)
+          .json({ error: "Meta ou recipiente fora do limite permitido." });
+      hyd.goalMl = goalMl;
+      hyd.presetMl = presetMl;
+      if (typeof body.presetName === "string") {
+        const clean = body.presetName.trim().slice(0, 40);
+        if (clean) hyd.presetName = clean;
+      }
+    } else if (action === "add") {
+      const ml = Number(body.ml);
+      if (!Number.isInteger(ml) || ml < 1 || ml > 5000)
+        return res
+          .status(400)
+          .json({ error: "Quantidade de água inválida (1 a 5000 ml)." });
+      const prevDay = hyd.days[date] || { totalMl: 0, entries: [] };
+      const entries = Array.isArray(prevDay.entries)
+        ? prevDay.entries.slice(-199)
+        : [];
+      const id =
+        "h_" +
+        Date.now().toString(36) +
+        "_" +
+        require("node:crypto").randomBytes(3).toString("hex");
+      entries.push({ id, ml, at: Date.now() });
+      const totalMl = Math.min(50000, Math.max(0, (prevDay.totalMl || 0) + ml));
+      hyd.days[date] = { totalMl, entries };
+    } else if (action === "undo") {
+      const prevDay = hyd.days[date];
+      if (!prevDay || (prevDay.totalMl <= 0 && !prevDay.entries?.length))
+        return res.json({
+          state,
+          revision,
+          hydration: hyd,
+          day: { totalMl: 0, entries: [] },
+        });
+      const entries = Array.isArray(prevDay.entries) ? [...prevDay.entries] : [];
+      const removed = entries.pop();
+      const delta = removed ? removed.ml : hyd.presetMl;
+      const totalMl = Math.max(0, (prevDay.totalMl || 0) - delta);
+      hyd.days[date] = { totalMl, entries };
+    }
+
+    next.hydration = hyd;
+    if (!validateState(next))
+      return res.status(400).json({ error: "Estado de hidratação inválido." });
+    const payload = await writeState(next);
+    res.json({
+      ...payload,
+      hydration: payload.state.hydration,
+      day: isValidDayKey(date) ? payload.state.hydration.days[date] || { totalMl: 0, entries: [] } : undefined,
+    });
+  }, res);
+});
+
 app.use(
   require("./lib/static-assets").compressedAssets(
     path.join(__dirname, "public"),
@@ -440,8 +543,16 @@ app.use(
 );
 app.use(
   express.static(path.join(__dirname, "public"), {
-    setHeaders(res, file) {
-      if (/\.(js|css|svg)$/.test(file)) res.vary("Accept-Encoding");
+    setHeaders(res, filePath) {
+      if (/\.(woff2|png|ico)$/i.test(filePath)) {
+        res.set("Cache-Control", "public, max-age=604800, immutable");
+      } else if (/\.webmanifest$/i.test(filePath)) {
+        res.type("application/manifest+json");
+        res.set("Cache-Control", "public, max-age=60, stale-while-revalidate=86400");
+      } else if (/\.(js|css|svg)$/i.test(filePath)) {
+        res.vary("Accept-Encoding");
+        res.set("Cache-Control", "public, max-age=60, stale-while-revalidate=86400");
+      }
     },
   }),
 );

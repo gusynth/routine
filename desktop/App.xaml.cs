@@ -1,24 +1,55 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using RoutineDesktop.Services;
+using RoutineDesktop.Theme;
 
 namespace RoutineDesktop;
 
 public partial class App : Application
 {
+    private const int SwRestore = 9;
+    private const int SwShow = 5;
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize);
+
     private RoutinePaths? _paths;
     private SingleInstanceHost? _singleInstance;
     private ServerProcessManager? _server;
     private RoutineApiClient? _api;
     private TrayHost? _tray;
+    private TrayPopupWindow? _trayPopup;
     private MainWindow? _mainWindow;
+    private SplashWindow? _splash;
     private bool _exiting;
+    private bool _pendingRestore;
+    private bool _startupComplete;
 
     [STAThread]
     public static void Main(string[] args)
     {
+        var isSetupOrUninstall =
+            args.Contains("--uninstall") ||
+            args.Any(a => a.StartsWith("--uninstall-root=", StringComparison.Ordinal)) ||
+            args.Any(a => a.StartsWith("--render-setup-preview=", StringComparison.Ordinal)) ||
+            RoutineSetup.PayloadOverlay.TryInspect(Environment.ProcessPath, out _);
+
+        if (isSetupOrUninstall)
+        {
+            Environment.ExitCode = RoutineSetup.Entry.Run(args);
+            return;
+        }
+
         var app = new App();
         app.InitializeComponent();
         app.Run();
@@ -38,10 +69,38 @@ public partial class App : Application
             return;
         }
 
+        // Assina eventos de instância única imediatamente para não perder cliques durante o boot frio
+        _singleInstance.OpenRequested += () => Dispatcher.Invoke(() =>
+        {
+            if (!_startupComplete) { _pendingRestore = true; return; }
+            RestoreMainWindow();
+        });
+        _singleInstance.PhoneOnlyRequested += () => Dispatcher.Invoke(() =>
+        {
+            if (_startupComplete) EnterServerOnlyMode();
+        });
+        _singleInstance.StopRequested += () => Dispatcher.Invoke(() => _ = ShutdownAllAsync());
+
+        var previewDir = e.Args.FirstOrDefault(a => a.StartsWith("--render-preview=", StringComparison.Ordinal))?["--render-preview=".Length..];
+        var isPreview = !string.IsNullOrWhiteSpace(previewDir);
+
+        // Carrega preferências locais instantaneamente antes do Node para exibir o Splash já no tema do usuário
+        var earlyPrefs = RoutineApiClient.LoadPreferencesOnly(_paths);
+        SuiteThemes.Apply(earlyPrefs.ThemeId);
+
+        if (!isPreview)
+        {
+            _splash = new SplashWindow(SuiteThemes.Current.DisplayName, earlyPrefs.ReducedMotion);
+            _splash.Show();
+            _splash.SetStep("subindo servidor local...", 30);
+        }
+
         _server = new ServerProcessManager(_paths);
         var (ok, err) = await _server.EnsureStartedAsync();
         if (!ok)
         {
+            _splash?.Close();
+            _splash = null;
             MessageBox.Show(
                 $"Não foi possível iniciar o serviço local do Routine.\n\n{err}",
                 "routine :: erro de inicialização",
@@ -51,11 +110,13 @@ public partial class App : Application
             return;
         }
 
+        _splash?.SetStep("carregando registros...", 65, okPrevious: true);
+
         _api = new RoutineApiClient(_server.BaseUrl, _paths);
         await _api.InitializeAsync();
+        SuiteThemes.Apply(_api.Preferences.ThemeId);
 
-        var previewDir = e.Args.FirstOrDefault(a => a.StartsWith("--render-preview=", StringComparison.Ordinal))?["--render-preview=".Length..];
-        if (!string.IsNullOrWhiteSpace(previewDir))
+        if (isPreview && previewDir is not null)
         {
             try
             {
@@ -72,23 +133,24 @@ public partial class App : Application
             return;
         }
 
+        _splash?.SetStep("montando interface...", 90, okPrevious: true);
+
         _tray = new TrayHost();
-        _mainWindow = new MainWindow(_api, _server, _paths, EnterPhoneOnlyMode, () => _ = RequestExitAsync());
-
+        _tray.PopupRequested += (px, py) => Dispatcher.Invoke(() => ToggleOrShowTrayPopup(px, py));
         _tray.OpenRequested += () => Dispatcher.Invoke(RestoreMainWindow);
-        _tray.MobileTabRequested += () => Dispatcher.Invoke(() =>
+
+        var splashDismissedByUser = _splash?.WasDismissedByUser == true;
+        CreateAndShowMainWindow(stealFocus: !splashDismissedByUser);
+        _startupComplete = true;
+
+        _splash?.CompleteAndClose();
+        _splash = null;
+
+        if (_pendingRestore)
         {
+            _pendingRestore = false;
             RestoreMainWindow();
-            _mainWindow.NavigateTo("mobile");
-        });
-        _tray.ExitRequested += () => Dispatcher.Invoke(() => _ = RequestExitAsync());
-
-        _singleInstance.OpenRequested += () => Dispatcher.Invoke(RestoreMainWindow);
-        _singleInstance.PhoneOnlyRequested += () => Dispatcher.Invoke(EnterPhoneOnlyMode);
-        _singleInstance.StopRequested += () => Dispatcher.Invoke(() => _ = ShutdownAllAsync());
-
-        MainWindow = _mainWindow;
-        _mainWindow.Show();
+        }
     }
 
     private static void RenderTab(MainWindow window, string tab, string outputPath)
@@ -107,19 +169,129 @@ public partial class App : Application
         enc.Save(fs);
     }
 
-    private void RestoreMainWindow()
+    private MainWindow CreateMainWindow()
     {
-        if (_mainWindow is null) return;
-        _mainWindow.Show();
-        if (_mainWindow.WindowState == WindowState.Minimized)
-            _mainWindow.WindowState = WindowState.Normal;
-        _mainWindow.Activate();
-        _mainWindow.Focus();
+        var win = new MainWindow(_api!, _server!, _paths!, EnterServerOnlyMode, () => _ = RequestExitAsync());
+        _mainWindow = win;
+        MainWindow = win;
+        return win;
     }
 
-    private void EnterPhoneOnlyMode()
+    private void CreateAndShowMainWindow(bool stealFocus = true)
     {
-        _mainWindow?.Hide();
+        var win = _mainWindow ?? CreateMainWindow();
+        _tray?.SetToolTip("routine — serviço ativo");
+        if (stealFocus)
+        {
+            BringToForeground(win);
+        }
+        else
+        {
+            if (!win.IsVisible) win.Show();
+        }
+    }
+
+    private void ToggleOrShowTrayPopup(int px, int py)
+    {
+        if (_exiting || _api is null || _server is null || _paths is null) return;
+        if (_trayPopup is null)
+        {
+            _trayPopup = new TrayPopupWindow(
+                _api,
+                isServerOnly: () => _mainWindow is null,
+                openMain: RestoreMainWindow,
+                openMobile: () =>
+                {
+                    RestoreMainWindow();
+                    _mainWindow?.NavigateTo("mobile");
+                },
+                requestExit: () => _ = RequestExitAsync());
+        }
+        if (_trayPopup.IsVisible)
+        {
+            _trayPopup.HideImmediate();
+            return;
+        }
+        _trayPopup.ShowAtScreenPoint(px, py);
+    }
+
+    private void RestoreMainWindow()
+    {
+        if (_exiting || _api is null || _server is null || _paths is null) return;
+        _trayPopup?.HideImmediate();
+        _api.SetSsePaused(false);
+        if (_mainWindow is null)
+        {
+            _ = _api.LoadStateAsync();
+            CreateMainWindow();
+        }
+        _tray?.SetToolTip("routine — serviço ativo");
+        BringToForeground(_mainWindow!);
+    }
+
+    private static void BringToForeground(Window win)
+    {
+        if (!win.IsVisible) win.Show();
+        if (win.WindowState == WindowState.Minimized)
+            win.WindowState = WindowState.Normal;
+
+        try
+        {
+            var hwnd = new WindowInteropHelper(win).Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                ShowWindow(hwnd, win.WindowState == WindowState.Minimized ? SwRestore : SwShow);
+                SetForegroundWindow(hwnd);
+            }
+        }
+        catch { }
+
+        win.Activate();
+        win.Topmost = true;
+        win.Topmost = false;
+        win.Focus();
+    }
+
+    private void EnterServerOnlyMode()
+    {
+        if (_mainWindow is null) return;
+
+        void ReleaseWindow()
+        {
+            if (_mainWindow is null) return;
+            var old = _mainWindow;
+            _mainWindow = null;
+            if (ReferenceEquals(MainWindow, old)) MainWindow = null;
+
+            _api?.SetSsePaused(true);
+            _tray?.SetToolTip("routine — servidor ativo (modo leve p/ celular)");
+            old.ForceCloseAndCleanup();
+
+            // Libera memória da árvore WPF e GPU imediatamente no modo apenas servidor
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
+            {
+                try
+                {
+                    GC.Collect(2, GCCollectionMode.Forced, false);
+                    using var proc = System.Diagnostics.Process.GetCurrentProcess();
+                    SetProcessWorkingSetSize(proc.Handle, (IntPtr)(-1), (IntPtr)(-1));
+                }
+                catch { }
+            }));
+        }
+
+        if (_mainWindow.HasActiveTraining)
+        {
+            _mainWindow.ShowConfirmModal(
+                "treino em andamento",
+                "existe um treino em andamento no pc. deseja fechar a janela mesmo assim e manter apenas o servidor para o celular?",
+                "fechar janela",
+                ReleaseWindow,
+                danger: true);
+            return;
+        }
+
+        ReleaseWindow();
     }
 
     private async Task RequestExitAsync()
@@ -147,11 +319,13 @@ public partial class App : Application
         if (_exiting) return;
         _exiting = true;
 
+        try { _singleInstance?.Dispose(); } catch { }
+        try { _trayPopup?.Close(); } catch { }
+        try { _tray?.Dispose(); } catch { }
+        try { _mainWindow?.ForceCloseAndCleanup(); } catch { }
         try { _api?.Dispose(); } catch { }
         try { if (_server is not null) await _server.ShutdownGracefullyAsync(); } catch { }
         try { _server?.Dispose(); } catch { }
-        try { _tray?.Dispose(); } catch { }
-        try { _singleInstance?.Dispose(); } catch { }
 
         Shutdown(0);
     }

@@ -16,8 +16,8 @@
   </WindowChrome.WindowChrome>
 
   <Window.Resources>
-    <FontFamily x:Key="DisplayFont">pack://application:,,,/Routine.Setup;component/Fonts/#Jersey 15</FontFamily>
-    <FontFamily x:Key="MonoFont">pack://application:,,,/Routine.Setup;component/Fonts/#JetBrains Mono</FontFamily>
+    <FontFamily x:Key="DisplayFont">pack://application:,,,/Fonts/#Jersey 15</FontFamily>
+    <FontFamily x:Key="MonoFont">pack://application:,,,/Fonts/#JetBrains Mono</FontFamily>
 
     <Style TargetType="TextBlock">
       <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
@@ -167,7 +167,7 @@
         <Border Grid.Row="0" Background="#101222" BorderBrush="#232949" BorderThickness="0,0,0,1" Padding="14,0,0,0">
           <Grid>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-              <Image Source="pack://application:,,,/Routine.Setup;component/Art/routine.png"
+              <Image Source="pack://application:,,,/Assets/routine.png"
                      Width="18" Height="18"
                      RenderOptions.BitmapScalingMode="NearestNeighbor"
                      Margin="0,0,8,0" />
@@ -212,7 +212,7 @@
                 <Border.RenderTransform>
                   <ScaleTransform x:Name="PlaqueScale" ScaleX="1" ScaleY="1" />
                 </Border.RenderTransform>
-                <Image Source="pack://application:,,,/Routine.Setup;component/Art/routine.png"
+                <Image Source="pack://application:,,,/Assets/routine.png"
                        Width="40" Height="40"
                        RenderOptions.BitmapScalingMode="NearestNeighbor" />
               </Border>

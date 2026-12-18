@@ -37,6 +37,19 @@ public sealed class PixelBannerCanvas : FrameworkElement
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private Point? _pointerPos;
     private double _pointerHeat;
+    private SolidColorBrush? _cachedBg;
+    private SolidColorBrush[]? _cachedRamp;
+    private string? _cachedThemeId;
+
+    private readonly record struct BannerCell(
+        double X, double Y, double Nx, double Ny,
+        int Col, int Row, double EdgeX, double EdgeY,
+        double FrameDensity, double Clearance, double Rnd, double Phase,
+        double StaticDensity);
+
+    private List<BannerCell>? _cells;
+    private double _layoutW;
+    private double _layoutH;
 
     public static string GetPresetLabel(int index) => Presets[Math.Abs(index) % Presets.Length].Label;
 
@@ -51,19 +64,19 @@ public sealed class PixelBannerCanvas : FrameworkElement
 
         _timer = new DispatcherTimer(DispatcherPriority.Render)
         {
-            Interval = TimeSpan.FromMilliseconds(55) // ~18 fps orgânico retro-pixel
+            Interval = TimeSpan.FromMilliseconds(66) // ~15 fps suave sem saturar UI thread
         };
         _timer.Tick += (_, _) =>
         {
             if (!_pointerPos.HasValue && _pointerHeat > 0.01)
-                _pointerHeat = Math.Max(0, _pointerHeat - 0.09);
+                _pointerHeat = Math.Max(0, _pointerHeat - 0.11);
             InvalidateVisual();
         };
 
         Loaded += (_, _) =>
         {
             SuiteThemes.ThemeChanged += OnThemeChanged;
-            if (!_reducedMotion) _timer.Start();
+            if (!_reducedMotion && IsVisible) _timer.Start();
         };
         Unloaded += (_, _) =>
         {
@@ -72,7 +85,7 @@ public sealed class PixelBannerCanvas : FrameworkElement
         };
         IsVisibleChanged += (_, _) =>
         {
-            if (IsVisible && !_reducedMotion) _timer.Start();
+            if (IsVisible && !_reducedMotion && IsLoaded) _timer.Start();
             else _timer.Stop();
         };
     }
@@ -81,10 +94,69 @@ public sealed class PixelBannerCanvas : FrameworkElement
     {
         _pointerPos = pos;
         if (pos.HasValue) _pointerHeat = 1.0;
+        // Não chama InvalidateVisual() a cada MouseMove: o timer de 66ms consome o ponteiro suavemente
+        if (_reducedMotion) InvalidateVisual();
+    }
+
+    private void OnThemeChanged(SuitePalette _)
+    {
+        _cachedThemeId = null;
+        _cachedBg = null;
+        _cachedRamp = null;
         InvalidateVisual();
     }
 
-    private void OnThemeChanged(SuitePalette _) => InvalidateVisual();
+    private void EnsureBrushes(SuitePalette p)
+    {
+        if (_cachedThemeId == p.Id && _cachedBg is not null && _cachedRamp is not null) return;
+        var bg = new SolidColorBrush(SuiteThemes.Parse(p.BgDeep));
+        bg.Freeze();
+        _cachedBg = bg;
+        _cachedRamp = BuildRamp(p, Presets[_presetIndex]);
+        _cachedThemeId = p.Id;
+    }
+
+    private void EnsureCells(double w, double h)
+    {
+        if (_cells is not null && Math.Abs(_layoutW - w) < 0.5 && Math.Abs(_layoutH - h) < 0.5) return;
+        _layoutW = w;
+        _layoutH = h;
+        const double cell = 10.0;
+        var cols = (int)Math.Ceiling(w / cell);
+        var rows = (int)Math.Ceiling(h / cell);
+        var list = new List<BannerCell>(cols * rows / 2);
+
+        for (var r = 0; r < rows; r++)
+        {
+            var ny = r / (double)Math.Max(1, rows - 1);
+            for (var c = 0; c < cols; c++)
+            {
+                var nx = c / (double)Math.Max(1, cols - 1);
+                var dxCenter = (nx - 0.5) / 0.37;
+                var dyCenter = (ny - 0.50) / 0.40;
+                var centerDist2 = dxCenter * dxCenter + dyCenter * dyCenter;
+                if (centerDist2 < 1.0) continue;
+
+                var clearance = Math.Clamp((centerDist2 - 1.0) / 0.55, 0.0, 1.0);
+                var edgeX = Math.Abs(nx - 0.5) * 2.0;
+                var edgeY = Math.Abs(ny - 0.5) * 2.0;
+                var frame = Math.Pow(edgeX, 1.65) * 0.68 + Math.Pow(ny, 2.2) * 0.58;
+                var rnd = Hash(c, r, _seed);
+                var phase = Hash(c + 17, r + 31, _seed) * Math.PI * 2.0;
+                var staticDensity = _presetIndex switch
+                {
+                    2 => frame * 0.75 + (Math.Abs(((c + r) % 6) - 3) < 2 ? 0.32 : -0.10) * Math.Max(edgeX, edgeY),
+                    5 => frame * 0.72 + (((c + r) & 1) == 0 ? 0.26 : -0.14) * Math.Max(edgeX, edgeY),
+                    7 => frame * 0.55 + Hash(c / 3, r / 3, 811) * 0.55 * Math.Max(edgeX, edgeY),
+                    8 => frame * 0.70 + (r % 2 == 0 ? 0.30 : -0.22) * Math.Max(edgeX, edgeY),
+                    _ => frame
+                };
+
+                list.Add(new BannerCell(c * cell, r * cell, nx, ny, c, r, edgeX, edgeY, frame, clearance, rnd, phase, staticDensity));
+            }
+        }
+        _cells = list;
+    }
 
     private static double Hash(int x, int y, int seed)
     {
@@ -177,66 +249,54 @@ public sealed class PixelBannerCanvas : FrameworkElement
         if (w <= 8 || h <= 8) return;
 
         var p = SuiteThemes.Current;
-        var bgBrush = new SolidColorBrush(SuiteThemes.Parse(p.BgDeep));
-        bgBrush.Freeze();
-        dc.DrawRectangle(bgBrush, null, new Rect(0, 0, w, h));
+        EnsureBrushes(p);
+        EnsureCells(w, h);
+        dc.DrawRectangle(_cachedBg!, null, new Rect(0, 0, w, h));
 
-        var ramp = BuildRamp(p, Presets[_presetIndex]);
-
-        const double cell = 10.0;
+        var ramp = _cachedRamp!;
+        var cells = _cells!;
         const double px = 8.0;
-        var cols = (int)Math.Ceiling(w / cell);
-        var rows = (int)Math.Ceiling(h / cell);
         var t = _reducedMotion ? 1.2 : _clock.Elapsed.TotalSeconds;
+        var hasPointer = _pointerPos is Point && _pointerHeat > 0.01;
+        var mp = _pointerPos.GetValueOrDefault();
 
-        for (var r = 0; r < rows; r++)
+        for (var i = 0; i < cells.Count; i++)
         {
-            var ny = r / (double)Math.Max(1, rows - 1);
-            for (var c = 0; c < cols; c++)
+            var cell = cells[i];
+            double density = _presetIndex switch
             {
-                var nx = c / (double)Math.Max(1, cols - 1);
+                0 or 2 or 5 or 7 or 8 => cell.StaticDensity,
+                1 => Math.Pow(cell.EdgeX, 1.45) * 0.78 + (0.5 + 0.5 * Math.Sin((cell.Row * 0.45) - t * 2.2 + Hash(cell.Col, 0, 7) * 6.28)) * 0.28 * cell.EdgeX,
+                3 => cell.FrameDensity * 0.65 + (0.5 + 0.5 * Math.Sin(double.Hypot((cell.Nx - 0.5) * 2.0, (cell.Ny - 0.5) * 2.0) * 14.0 - t * 1.8)) * 0.38 * Math.Max(cell.EdgeX, cell.EdgeY),
+                4 => cell.FrameDensity * 0.68 + (0.5 + 0.5 * Math.Sin(cell.Nx * 10.0 + Math.Cos(cell.Ny * 6.0) + t * 1.4)) * 0.36 * Math.Max(cell.EdgeX, cell.Ny),
+                6 => cell.FrameDensity * 0.64 + (0.5 + 0.5 * Math.Cos(Math.Atan2(cell.Ny - 0.5, cell.Nx - 0.5) * 8.0 + t * 0.9)) * 0.40 * Math.Max(cell.EdgeX, cell.EdgeY),
+                _ => cell.FrameDensity * 0.64 + (0.5 + 0.5 * Math.Sin(Math.Atan2(cell.Ny - 0.5, cell.Nx - 0.5) * 3.0 + double.Hypot(cell.Nx - 0.5, cell.Ny - 0.5) * 12.0 - t * 1.5)) * 0.40 * Math.Max(cell.EdgeX, cell.EdgeY)
+            };
 
-                // ZONA DE SEGURANÇA CENTRAL: protege 100% da pílula, wordmark ROUTINE, título, subtítulo e botões.
-                // Nem o campo estático nem o hover do mouse acendem pixels dentro dessa elipse.
-                var dxCenter = (nx - 0.5) / 0.37;
-                var dyCenter = (ny - 0.50) / 0.40;
-                var centerDist2 = dxCenter * dxCenter + dyCenter * dyCenter;
-                if (centerDist2 < 1.0) continue;
+            var threshold = Math.Clamp(density * cell.Clearance, 0.0, 0.94);
 
-                // Transição suave na borda da zona protegida (1.0 -> 1.55)
-                var clearance = Math.Clamp((centerDist2 - 1.0) / 0.55, 0.0, 1.0);
-
-                var density = ComputePresetDensity(_presetIndex, nx, ny, c, r, t);
-                var threshold = Math.Clamp(density * clearance, 0.0, 0.94);
-                var rnd = Hash(c, r, _seed);
-
-                // Onda do cursor reage APENAS na moldura pixelada (respeitando clearance!)
-                var pointerBoost = 0.0;
-                if (_pointerPos is Point mp && _pointerHeat > 0.01)
+            var pointerBoost = 0.0;
+            if (hasPointer)
+            {
+                var dx = (cell.X + px * 0.5) - mp.X;
+                var dy = (cell.Y + px * 0.5) - mp.Y;
+                var d2 = dx * dx + dy * dy;
+                if (d2 < 11664.0) // 108^2
                 {
-                    var cx = c * cell + px * 0.5;
-                    var cy = r * cell + px * 0.5;
-                    var dist = double.Hypot(cx - mp.X, cy - mp.Y);
-                    if (dist < 108)
-                    {
-                        var norm = 1.0 - dist / 108.0;
-                        pointerBoost = norm * norm * _pointerHeat * clearance;
-                    }
+                    var norm = 1.0 - Math.Sqrt(d2) / 108.0;
+                    pointerBoost = norm * norm * _pointerHeat * cell.Clearance;
                 }
-
-                if (rnd > threshold && pointerBoost < 0.28) continue;
-
-                // Respiração orgânica por bloco
-                var phase = Hash(c + 17, r + 31, _seed) * Math.PI * 2.0;
-                var wave = 0.5 + 0.5 * Math.Sin(t * 1.15 + phase + nx * 2.2 - ny * 1.6);
-
-                var energy = Math.Clamp(
-                    (threshold * 0.52) + (wave * 0.36) + (pointerBoost * 0.72),
-                    0.0, 0.999);
-
-                var idx = Math.Clamp((int)(energy * ramp.Length), 0, ramp.Length - 1);
-                dc.DrawRectangle(ramp[idx], null, new Rect(c * cell, r * cell, px, px));
             }
+
+            if (cell.Rnd > threshold && pointerBoost < 0.28) continue;
+
+            var wave = 0.5 + 0.5 * Math.Sin(t * 1.15 + cell.Phase + cell.Nx * 2.2 - cell.Ny * 1.6);
+            var energy = Math.Clamp(
+                (threshold * 0.52) + (wave * 0.36) + (pointerBoost * 0.72),
+                0.0, 0.999);
+
+            var idx = Math.Clamp((int)(energy * ramp.Length), 0, ramp.Length - 1);
+            dc.DrawRectangle(ramp[idx], null, new Rect(cell.X, cell.Y, px, px));
         }
     }
 }

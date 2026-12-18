@@ -55,7 +55,7 @@ public static class WindowsIntegration {
             try {
                 if (File.Exists(path) && !string.Equals((string)link.TargetPath, Path.Combine(root,"Routine.exe"), StringComparison.OrdinalIgnoreCase) && !LegacyShortcut(link)) throw new SetupFailure("R-IN-012", "Já existe outro atalho chamado Routine. Renomeie-o ou desmarque o atalho da área de trabalho.");
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                link.TargetPath = Path.Combine(root, "Routine.exe"); link.WorkingDirectory = root; link.IconLocation = Path.Combine(root, "assets", "routine.ico"); link.Description = "Seu ritmo. Sua evolução."; link.Save();
+                link.TargetPath = Path.Combine(root, "Routine.exe"); link.Arguments = ""; link.WorkingDirectory = root; link.IconLocation = Path.Combine(root, "assets", "routine.ico"); link.Description = "Seu ritmo. Sua evolução."; link.Save();
             } finally { Marshal.FinalReleaseComObject(link); }
         } finally { Marshal.FinalReleaseComObject(shell); }
     }
@@ -119,7 +119,7 @@ public static class WindowsIntegration {
         using var key = Registry.CurrentUser.CreateSubKey(RegistryPath);
         key.SetValue("DisplayName", "Routine"); key.SetValue("DisplayVersion", manifest.Version); key.SetValue("Publisher", "Routine contributors");
         key.SetValue("InstallLocation", root); key.SetValue("DisplayIcon", Path.Combine(root,"assets","routine.ico"));
-        key.SetValue("UninstallString", "\"" + Path.Combine(root,"maintenance","Routine.Setup.exe") + "\" --uninstall");
+        key.SetValue("UninstallString", "\"" + Path.Combine(root,"Routine.exe") + "\" --uninstall");
         key.SetValue("NoModify", 1, RegistryValueKind.DWord); key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
         key.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd"));
         long bytes = Directory.EnumerateFiles(root,"*",SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length);

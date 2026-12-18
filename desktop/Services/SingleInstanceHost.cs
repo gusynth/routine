@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace RoutineDesktop.Services;
 
 /// <summary>
@@ -6,6 +8,11 @@ namespace RoutineDesktop.Services;
 /// </summary>
 public sealed class SingleInstanceHost : IDisposable
 {
+    private const uint AsfwAny = 0xFFFFFFFF;
+
+    [DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(uint dwProcessId);
+
     private readonly Mutex _mutex;
     private readonly EventWaitHandle _openEvent;
     private readonly EventWaitHandle _phoneEvent;
@@ -33,7 +40,11 @@ public sealed class SingleInstanceHost : IDisposable
         }
     }
 
-    public void SignalExistingOpen() => _openEvent.Set();
+    public void SignalExistingOpen()
+    {
+        try { AllowSetForegroundWindow(AsfwAny); } catch { }
+        _openEvent.Set();
+    }
 
     public void Dispose()
     {

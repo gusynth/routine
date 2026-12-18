@@ -71,23 +71,8 @@
                        VerticalAlignment="Center" />
           </StackPanel>
 
-          <!-- Center Quick Hint -->
-          <Button Grid.Column="1"
-                  x:Name="CmdPaletteHintBtn"
-                  WindowChrome.IsHitTestVisibleInChrome="True"
-                  HorizontalAlignment="Center"
-                  VerticalAlignment="Center"
-                  Background="{DynamicResource BgDeepBrush}"
-                  BorderBrush="{DynamicResource EdgeBrush}"
-                  BorderThickness="1"
-                  Padding="12,3"
-                  Cursor="Hand"
-                  Click="OnOpenCommandPalette">
-            <StackPanel Orientation="Horizontal">
-              <TextBlock Text="> comandos" Foreground="{DynamicResource SecondaryBrush}" FontSize="11" />
-              <TextBlock Text="  [ctrl+k]" Foreground="{DynamicResource AccentBrush}" FontSize="11" />
-            </StackPanel>
-          </Button>
+          <!-- Center Spacer -->
+          <Border Grid.Column="1" />
 
           <!-- Right Controls: Status + Caption -->
           <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
@@ -225,7 +210,7 @@
                      VerticalAlignment="Center" />
           <TextBlock Grid.Column="2"
                      x:Name="StatusRight"
-                     Text="[ctrl+k] comandos  ·  [ctrl+1..7] abas"
+                     Text="[ctrl+1..6] abas"
                      Foreground="{DynamicResource MetaBrush}"
                      FontSize="10.5"
                      VerticalAlignment="Center" />
@@ -254,6 +239,25 @@
           </Border.RenderTransform>
           <ContentControl x:Name="ModalContent" />
         </Border>
+      </Grid>
+
+      <!-- 6. Varredura Phosphor ao trocar tema -->
+      <Grid x:Name="ThemeSweepOverlay"
+            Grid.RowSpan="4"
+            Visibility="Collapsed"
+            IsHitTestVisible="False"
+            ClipToBounds="True">
+        <Image x:Name="ThemeSnapshotImage" Stretch="Fill" />
+        <Grid x:Name="ThemeSweepBeam"
+              Height="22"
+              VerticalAlignment="Top"
+              HorizontalAlignment="Stretch">
+          <Grid.RenderTransform>
+            <TranslateTransform x:Name="ThemeSweepBeamTranslate" Y="0" />
+          </Grid.RenderTransform>
+          <Border Height="19" VerticalAlignment="Top" x:Name="ThemeSweepTrail" />
+          <Border Height="3" VerticalAlignment="Bottom" Background="{DynamicResource AccentBrush}" />
+        </Grid>
       </Grid>
     </Grid>
   </Border>

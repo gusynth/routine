@@ -15,6 +15,26 @@
     "brand-motion",
   ];
   const screen = document.querySelector("#accessScreen");
+  const bootEl = document.querySelector("#bootSplash");
+  const bootLine = document.querySelector("#bootLine");
+  const bootBar = document.querySelector("#bootBarFill");
+  const setBoot = (text, pct) => {
+    if (bootLine) bootLine.innerHTML = `&gt; ${text}<span class="boot-cursor">_</span>`;
+    if (bootBar && Number.isFinite(pct)) bootBar.style.width = `${pct}%`;
+  };
+  const hideBoot = () => {
+    if (!bootEl || bootEl.hidden) return;
+    setBoot("pronto", 100);
+    if (document.body.classList.contains("quiet-motion")) {
+      bootEl.hidden = true;
+      return;
+    }
+    bootEl.classList.add("boot-leaving");
+    setTimeout(() => {
+      bootEl.hidden = true;
+    }, 180);
+  };
+  window.RoutineBoot = { step: setBoot, done: hideBoot };
   let status = { authenticated: false, local: false },
     loaded = false,
     loading,
@@ -72,6 +92,7 @@
     return typeof value === "number" ? value : Date.parse(value);
   }
   function hideApplication() {
+    hideBoot();
     document.body.classList.remove("access-checking");
     document.body.classList.add("access-locked");
     // hidden is also applied in JS so a failed stylesheet cannot reveal records.
@@ -380,28 +401,35 @@
     if (loading) return loading;
     loading = (async () => {
       try {
-        for (const name of scripts) {
-          await new Promise((resolve, reject) => {
-            const script = document.createElement("script");
-            script.src = "/" + name + ".js";
-            script.async = false;
-            script.onload = resolve;
-            script.onerror = () =>
-              reject(
-                Error(
-                  "Não foi possível carregar o Routine. Recarregue a página.",
-                ),
-              );
-            document.body.append(script);
-          });
-        }
+        setBoot("carregando módulos...", 55);
+        const nodes = [];
+        const promises = scripts.map(
+          (name) =>
+            new Promise((resolve, reject) => {
+              const script = document.createElement("script");
+              script.src = "/" + name + ".js";
+              script.async = false;
+              script.onload = resolve;
+              script.onerror = () =>
+                reject(
+                  Error(
+                    "Não foi possível carregar o Routine. Recarregue a página.",
+                  ),
+                );
+              nodes.push(script);
+            }),
+        );
+        document.body.append(...nodes);
+        await Promise.all(promises);
         loaded = true;
         if (!status.authenticated) return;
         document.body.classList.remove("access-checking", "access-locked");
         document.querySelector(".shell").hidden = false;
         document.querySelector("#modal").hidden = false;
         screen.hidden = true;
+        setBoot("sincronizando registros...", 85);
       } catch (error) {
+        hideBoot();
         const panel = card("Recarregar o Routine.", error.message);
         button(panel, "Recarregar", () => location.reload(), true);
       }
@@ -543,5 +571,10 @@
     clearTimeout(offlineTimer);
   });
   hideApplication();
+  if (bootEl) {
+    bootEl.hidden = false;
+    bootEl.classList.remove("boot-leaving");
+    setBoot("verificando sessão...", 25);
+  }
   check();
 })();

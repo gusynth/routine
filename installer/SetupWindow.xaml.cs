@@ -46,7 +46,7 @@ public partial class SetupWindow : Window
         _installAction = InstallEngine.InstallAction(_installedVersion, _releaseVersion);
         _createDesktopShortcut = _installedVersion is null || WindowsIntegration.HasDesktopShortcut(_installationRoot);
 
-        Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/Routine.Setup;component/Art/routine.ico"));
+        Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/Assets/routine.ico"));
         FolderPath.Text = _installationRoot;
         FooterVersion.Text = $"[ routine v{_releaseVersion} · phosphor 16-bit ]";
 
@@ -581,9 +581,20 @@ public partial class SetupWindow : Window
                 var shortcut = _createDesktopShortcut;
                 await Task.Run(() =>
                 {
-                    using var payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("Routine.Payload.zip")
-                        ?? throw new SetupFailure("R-IN-002", "este arquivo é o desinstalador. abra o setup completo para instalar o routine.");
-                    InstallEngine.Install(payload, target, WindowsIntegration.DataDirectory,
+                    var exePath = Environment.ProcessPath ?? "";
+                    if (PayloadOverlay.TryInspect(exePath, out var overlay))
+                    {
+                        using var payload = PayloadOverlay.OpenZipStream(exePath, overlay);
+                        InstallEngine.Install(payload, target, WindowsIntegration.DataDirectory,
+                            r => Dispatcher.Invoke(() => WindowsIntegration.Register(r, shortcut)),
+                            () => Dispatcher.Invoke(snapshot.Restore),
+                            progress, token,
+                            extractHostExe: dest => PayloadOverlay.CopyBaseExecutable(exePath, overlay, dest));
+                        return;
+                    }
+                    using var embedded = Assembly.GetExecutingAssembly().GetManifestResourceStream("Routine.Payload.zip")
+                        ?? throw new SetupFailure("R-IN-002", "este arquivo é o aplicativo instalado. abra o instalador Routine-Setup.exe para instalar ou atualizar.");
+                    InstallEngine.Install(embedded, target, WindowsIntegration.DataDirectory,
                         r => Dispatcher.Invoke(() => WindowsIntegration.Register(r, shortcut)),
                         () => Dispatcher.Invoke(snapshot.Restore),
                         progress, token);

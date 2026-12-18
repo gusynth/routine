@@ -13,9 +13,9 @@ const uiPixelIcons = {
   down:
     '<rect x="2" y="4" width="2" height="2"/><rect x="4" y="6" width="4" height="2"/><rect x="8" y="4" width="2" height="2"/><rect x="5" y="8" width="2" height="1"/>',
   arrow:
-    '<rect x="1" y="5" width="8" height="2"/><rect x="6" y="3" width="2" height="2"/><rect x="8" y="4" width="2" height="4"/><rect x="6" y="7" width="2" height="2"/>',
+    '<rect x="1" y="5" width="8" height="2"/><rect x="6" y="3" width="2" height="2"/><rect x="8" y="4" width="2" height="4"/><rect x="6" y="7" width="2" height="2"/><rect x="10" y="5" width="1" height="2"/>',
   back:
-    '<rect x="3" y="5" width="8" height="2"/><rect x="4" y="3" width="2" height="2"/><rect x="2" y="4" width="2" height="4"/><rect x="4" y="7" width="2" height="2"/>',
+    '<rect x="3" y="5" width="8" height="2"/><rect x="4" y="3" width="2" height="2"/><rect x="2" y="4" width="2" height="4"/><rect x="4" y="7" width="2" height="2"/><rect x="1" y="5" width="1" height="2"/>',
   check:
     '<rect x="1" y="6" width="2" height="2"/><rect x="3" y="8" width="2" height="2"/><rect x="5" y="6" width="2" height="2"/><rect x="7" y="4" width="2" height="2"/><rect x="9" y="2" width="2" height="2"/>',
   plus:
@@ -67,14 +67,23 @@ function openRoutineCommands() {
     },
     {
       name: "Evolução",
-      detail: "Histórico e resultados por exercício",
-      page: "history",
+      detail: "Ritmo do ciclo, recordes e histórico",
+      page: "profile",
+      sub: "evolution",
       icon: "arrow",
+    },
+    {
+      name: "Perfil & Selos",
+      detail: "Monstrinhos 32-bit, escudos e metas de constância",
+      page: "profile",
+      sub: "summary",
+      icon: "check",
     },
     {
       name: "Relatórios",
       detail: "Seu progresso, organizado para compartilhar",
-      page: "report",
+      page: "profile",
+      sub: "reports",
       icon: "calendar",
     },
     {
@@ -121,7 +130,7 @@ function openRoutineCommands() {
           const entry = filtered[+button.dataset.command];
           closeModal();
           if (entry.workout) configureTraining(entry.workout);
-          else nav(entry.page);
+          else nav(entry.page, entry.sub);
         }),
     );
   };
@@ -252,7 +261,7 @@ function enhanceSelect(field) {
       const button = document.createElement("button");
       button.type = "button";
       const shortNames = {
-        range: { day: "Dia", week: "7 dias", month: "Mês" },
+        range: { day: "1 dia", week: "7 dias", month: "30 dias" },
         trainingMode: { manual: "Manual", auto: "Timers automáticos" },
         defaultMode: { manual: "Manual", auto: "Timers automáticos" },
         circuitRest: {
@@ -617,15 +626,21 @@ function renderReportOverview(markdown, { start, end, history, entries }) {
   const weights = state.profile.weights.filter(
     (w) => w.date >= start && w.date <= end,
   );
+  const hyd = state.hydration || {};
+  const hydGoal = Number.isInteger(hyd.goalMl) && hyd.goalMl >= 250 ? hyd.goalMl : 3000;
+  const hydDays = Object.entries(hyd.days || {}).filter(
+    ([d, v]) => d >= start && d <= end && (Number(v?.totalMl) || 0) > 0,
+  );
   const days = new Map();
   const day = (key) => {
     if (!days.has(key))
-      days.set(key, { sessions: [], diary: null, weights: [] });
+      days.set(key, { sessions: [], diary: null, weights: [], waterMl: 0 });
     return days.get(key);
   };
   for (const session of history) day(session.date).sessions.push(session);
   for (const [key, entry] of entries) day(key).diary = entry;
   for (const weight of weights) day(weight.date).weights.push(weight);
+  for (const [key, v] of hydDays) day(key).waterMl = Number(v?.totalMl) || 0;
   const heading = document.createElement("h2");
   heading.textContent =
     reportRange === "month"
@@ -640,11 +655,12 @@ function renderReportOverview(markdown, { start, end, history, entries }) {
   root.append(period);
   const stats = document.createElement("div");
   stats.className = "report-stats";
+  const waterMet = hydDays.filter(([, v]) => (Number(v?.totalMl) || 0) >= hydGoal).length;
   for (const [number, label] of [
     [history.length, "Treinos registrados"],
     [history.reduce((n, h) => n + h.results.length, 0), "Séries registradas"],
     [entries.length, "Dias de diário"],
-    [weights.length, "Registros de peso"],
+    [hydDays.length ? `${waterMet}/${hydDays.length} d` : "0 d", "Metas de água"],
   ]) {
     const card = document.createElement("div"),
       value = document.createElement("strong"),
@@ -729,6 +745,10 @@ function renderReportOverview(markdown, { start, end, history, entries }) {
       for (const [id, name] of Object.entries(entry.goalNames || {}))
         text += `- [${entry.checks?.[id] ? "x" : " "}] ${name}\n`;
     }
+    if (record.waterMl > 0) {
+      const pct = Math.round((record.waterMl * 100) / hydGoal);
+      text += `\n## Hidratação\n- Consumo: ${formatMlBr(record.waterMl)} / ${formatMlBr(hydGoal)} (${pct}%)\n`;
+    }
     if (record.weights.length)
       text +=
         "\n## Peso\n" +
@@ -755,6 +775,9 @@ function renderReportOverview(markdown, { start, end, history, entries }) {
           ? record.diary.status === "draft"
             ? "diário em rascunho"
             : "diário alimentar"
+          : "",
+        record.waterMl > 0
+          ? `água ${formatMlBr(record.waterMl)}`
           : "",
         record.weights.length ? "peso" : "",
       ].filter(Boolean);

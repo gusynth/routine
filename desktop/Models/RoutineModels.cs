@@ -149,8 +149,51 @@ public sealed class RoutineState
     [JsonPropertyName("diary")]
     public Dictionary<string, DiaryEntry> Diary { get; set; } = [];
 
+    [JsonPropertyName("hydration")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public HydrationData? Hydration { get; set; }
+
     [JsonPropertyName("history")]
     public List<HistoryEntry> History { get; set; } = [];
+}
+
+public sealed class HydrationData
+{
+    [JsonPropertyName("goalMl")]
+    public int GoalMl { get; set; } = 3000;
+
+    [JsonPropertyName("presetMl")]
+    public int PresetMl { get; set; } = 1000;
+
+    [JsonPropertyName("presetName")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PresetName { get; set; } = "garrafa 1L";
+
+    [JsonPropertyName("days")]
+    public Dictionary<string, HydrationDayData> Days { get; set; } = [];
+}
+
+public sealed class HydrationDayData
+{
+    [JsonPropertyName("totalMl")]
+    public int TotalMl { get; set; }
+
+    [JsonPropertyName("entries")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<HydrationEntryData>? Entries { get; set; }
+}
+
+public sealed class HydrationEntryData
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = "";
+
+    [JsonPropertyName("ml")]
+    public int Ml { get; set; }
+
+    [JsonPropertyName("at")]
+    [JsonConverter(typeof(FlexibleLongConverter))]
+    public long At { get; set; }
 }
 
 public sealed class ProfileData
@@ -522,8 +565,9 @@ public sealed class DesktopPreferences
     public bool SidebarCollapsed { get; set; }
     public double BeepVolume { get; set; } = 0.7;
     public bool ShowPreviousInTraining { get; set; } = true;
-    public string DefaultTrainingMode { get; set; } = "manual"; // manual | auto
+    public string DefaultTrainingMode { get; set; } = "auto"; // manual | auto
     public int DefaultTransitionSeconds { get; set; } = 5;
     public string DefaultCircuitRest { get; set; } = "round"; // round | exercise
+    public string CloseBehavior { get; set; } = "ask"; // ask | server-only | exit
     public int LastCelebratedStreakMilestone { get; set; }
 }

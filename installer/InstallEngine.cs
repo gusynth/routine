@@ -99,7 +99,10 @@ public static class InstallEngine {
             catch (IOException error) { throw new SetupFailure("R-IN-005", "Feche o Routine, inclusive o ícone perto do relógio, e tente novamente. Há um arquivo em uso.", error); }
         }
     }
-    public static void Install(Stream zipStream, string target, string data, Action<string> integrate, Action undoIntegration, IProgress<InstallProgress>? progress, CancellationToken cancel) {
+    public static void Install(Stream zipStream, string target, string data, Action<string> integrate, Action undoIntegration, IProgress<InstallProgress>? progress, CancellationToken cancel)
+        => Install(zipStream, target, data, integrate, undoIntegration, progress, cancel, extractHostExe: null);
+
+    public static void Install(Stream zipStream, string target, string data, Action<string> integrate, Action undoIntegration, IProgress<InstallProgress>? progress, CancellationToken cancel, Action<string>? extractHostExe) {
         target = Full(target); ValidateTarget(target, data); CheckNotLocked(target);
         var parent = Path.GetDirectoryName(target)!; Directory.CreateDirectory(parent);
         var prefix = ".routine-stage-"; var stage = Path.Combine(parent, prefix + Guid.NewGuid().ToString("N"));
@@ -120,7 +123,7 @@ public static class InstallEngine {
             long total = archive.Entries.Sum(e => e.Length), done = 0;
             if (total > 4_000_000_000 || archive.Entries.Count > 12000) throw new SetupFailure("R-IN-002", "O pacote excede o tamanho esperado.");
             var drive = new DriveInfo(Path.GetPathRoot(stage)!);
-            if (drive.AvailableFreeSpace < total + 100_000_000) throw new SetupFailure("R-IN-006", "Falta espaço no disco para instalar. Libere espaço e tente novamente.");
+            if (drive.AvailableFreeSpace < total + 150_000_000) throw new SetupFailure("R-IN-006", "Falta espaço no disco para instalar. Libere espaço e tente novamente.");
             foreach (var entry in archive.Entries) {
                 cancel.ThrowIfCancellationRequested();
                 if (!entry.FullName.StartsWith(zipRoot, StringComparison.Ordinal)) throw new SetupFailure("R-IN-002", "Entrada fora do pacote Routine.");
@@ -134,6 +137,17 @@ public static class InstallEngine {
                     if (!Convert.ToHexString(SHA256.HashData(src)).Equals(manifest.Files[name], StringComparison.OrdinalIgnoreCase)) throw new SetupFailure("R-IN-007", "A integridade do pacote não confere. Baixe o instalador novamente.");
                 }
                 done += entry.Length; progress?.Report(new("Preparando os arquivos…", (double)done / total));
+            }
+            if (extractHostExe is not null && manifest.Files.TryGetValue("Routine.exe", out var expectedHostHash) && !actual.Contains("Routine.exe")) {
+                cancel.ThrowIfCancellationRequested();
+                var hostDest = SafeFile(stage, "Routine.exe");
+                progress?.Report(new("Preparando o aplicativo…", 0.96));
+                extractHostExe(hostDest);
+                using (var src = File.OpenRead(hostDest)) {
+                    if (!Convert.ToHexString(SHA256.HashData(src)).Equals(expectedHostHash, StringComparison.OrdinalIgnoreCase))
+                        throw new SetupFailure("R-IN-007", "A integridade do executável principal não confere. Baixe o instalador novamente.");
+                }
+                actual.Add("Routine.exe");
             }
             if (actual.Count != manifest.Files.Count + 1) throw new SetupFailure("R-IN-002", "Há arquivos ausentes no pacote.");
             cancel.ThrowIfCancellationRequested(); progress?.Report(new("Finalizando sua instalação…"));
